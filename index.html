@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Trío Le´Garbo — Atril y Repertorio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Baskervville:ital@0;1&family=Lato:wght@400;700&family=Spline+Sans+Mono:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="app-body">
+
+  <!-- =========================================================
+       VISTA 1: PANTALLA INICIAL (LOBBY / CAMERINO)
+       ========================================================= -->
+  <section id="view-lobby" class="view is-active lobby-screen" aria-label="Pantalla Inicial">
+    <header class="lobby-header">
+      <h1 class="brand-title">Trío Le´Garbo</h1>
+      <p id="lobby-welcome" class="welcome-text">Bienvenido, Héctor</p>
+
+      <div class="mode-controls">
+        <div class="mode-switch" role="group" aria-label="Modo de interpretación">
+          <button id="mode-solista" type="button" class="mode-btn" aria-pressed="false">Modo Solista</button>
+          <button id="mode-trio" type="button" class="mode-btn is-selected" aria-pressed="true">Modo Trío</button>
+        </div>
+
+        <div id="lobby-members" class="member-badges" aria-label="Integrantes conectados">
+          <span class="member-pill" data-member="hector">
+            <span class="avatar-circle">H</span>
+            <span class="member-name">Héctor</span>
+            <span class="status-dot" aria-hidden="true"></span>
+          </span>
+          <span class="member-pill" data-member="sandra" data-trio-only="true">
+            <span class="avatar-circle">S</span>
+            <span class="member-name">Sandra</span>
+            <span class="status-dot" aria-hidden="true"></span>
+          </span>
+          <span class="member-pill" data-member="rodolfo" data-trio-only="true">
+            <span class="avatar-circle">R</span>
+            <span class="member-name">Rodolfo</span>
+            <span class="status-dot" aria-hidden="true"></span>
+          </span>
+        </div>
+      </div>
+    </header>
+
+    <main class="lobby-main">
+      <div class="scenario-grid">
+        <button type="button" class="scenario-card" data-open-category="Misas">
+          <div class="scenario-top">
+            <span class="material-symbols-outlined scenario-icon" aria-hidden="true">church</span>
+            <span id="count-misas" class="scenario-count">0 cantos</span>
+          </div>
+          <div class="scenario-info">
+            <h2 class="card-headline">Misas</h2>
+            <p class="card-desc">Entrada a Salida y adaptación litúrgica.</p>
+          </div>
+        </button>
+
+        <button type="button" class="scenario-card" data-open-category="Religioso/Gral">
+          <div class="scenario-top">
+            <span class="material-symbols-outlined scenario-icon" aria-hidden="true">spa</span>
+            <span id="count-religioso" class="scenario-count">0 temas</span>
+          </div>
+          <div class="scenario-info">
+            <h2 class="card-headline">Religioso/Gral</h2>
+            <p class="card-desc">Funerales, velaciones y música religiosa continua.</p>
+          </div>
+        </button>
+
+        <button type="button" class="scenario-card" data-open-category="Eventos">
+          <div class="scenario-top">
+            <span class="material-symbols-outlined scenario-icon" aria-hidden="true">celebration</span>
+            <span id="count-eventos" class="scenario-count">0 temas</span>
+          </div>
+          <div class="scenario-info">
+            <h2 class="card-headline">Eventos</h2>
+            <p class="card-desc">Cafés, bodas, comidas, rancheras, trova y más.</p>
+          </div>
+        </button>
+
+      </div>
+    </main>
+
+    <footer class="lobby-footer">
+      <nav class="quick-tools" aria-label="Herramientas rápidas">
+        <button id="btn-open-tuner" type="button" class="tool-btn">
+          <span class="material-symbols-outlined tool-icon" aria-hidden="true">tune</span>
+          <span>Afinador</span>
+        </button>
+        <button id="btn-open-editor" type="button" class="tool-btn">
+          <span class="material-symbols-outlined tool-icon" aria-hidden="true">post_add</span>
+          <span>Nueva Canción</span>
+        </button>
+      </nav>
+    </footer>
+  </section>
+
+  <!-- =========================================================
+       VISTA 2: GESTOR DE REPERTORIO Y SETLISTS
+       ========================================================= -->
+  <section id="view-repertoire" class="view repertoire-screen" aria-label="Gestor de Repertorio y Setlists">
+    <header class="top-bar">
+      <div class="top-bar-left">
+        <button type="button" class="brand-link" data-go-view="view-lobby">Trío Le´Garbo</button>
+        <span id="repertoire-pill-tag" class="pill-tag">Repertorio</span>
+      </div>
+
+      <div class="header-members" aria-label="Integrantes en sesión">
+        <span class="mini-status" data-member="hector"><span class="status-dot" aria-hidden="true"></span><span>Héctor</span></span>
+        <span class="mini-status" data-member="sandra" data-trio-only="true"><span class="status-dot" aria-hidden="true"></span><span>Sandra</span></span>
+        <span class="mini-status" data-member="rodolfo" data-trio-only="true"><span class="status-dot" aria-hidden="true"></span><span>Rodolfo</span></span>
+      </div>
+    </header>
+
+    <div class="filter-bar">
+      <label class="search-box" for="search-input">
+        <span class="material-symbols-outlined search-icon" aria-hidden="true">search</span>
+        <input id="search-input" type="search" placeholder="Buscar por título, letra, tono o género...">
+      </label>
+
+      <label class="catalog-genre-filter" for="catalog-genre-filter">
+        <select id="catalog-genre-filter" aria-label="Filtrar por género">
+          <option value="">Todos los géneros</option>
+        </select>
+      </label>
+
+      <div class="category-tabs" role="tablist" aria-label="Categorías de repertorio">
+        <button type="button" role="tab" class="cat-tab is-active" data-category="Misas" aria-selected="true">Misas</button>
+        <button type="button" role="tab" class="cat-tab" data-category="Religioso/Gral" aria-selected="false">Religioso/Gral</button>
+        <button type="button" role="tab" class="cat-tab" data-category="Eventos" aria-selected="false">Eventos</button>
+      </div>
+    </div>
+
+    <div class="mobile-panel-switch" role="tablist" aria-label="Secciones de repertorio">
+      <button type="button" class="mobile-panel-tab is-active" role="tab" data-mobile-panel="setlist" aria-controls="setlist-panel" aria-selected="true">Setlist</button>
+      <button type="button" class="mobile-panel-tab" role="tab" data-mobile-panel="catalog" aria-controls="catalog-panel" aria-selected="false">Cantos</button>
+    </div>
+
+    <main class="repertoire-grid" data-mobile-panel="setlist">
+      <section id="catalog-panel" class="catalog-panel" aria-label="Catálogo General">
+        <div class="panel-header">
+          <div>
+            <h2 id="catalog-panel-title" class="panel-title">Catálogo General</h2>
+            <p id="catalog-scope-note" class="panel-subtitle">Mostrando repertorio religioso</p>
+          </div>
+          <div class="panel-header-tools">
+            <span id="catalog-count" class="muted-counter">0 temas</span>
+            <button id="btn-sort-catalog" type="button" class="tiny-icon-btn" title="Ordenar por nombre o género" aria-label="Ordenar catálogo">
+              <span class="material-symbols-outlined">sort</span>
+            </button>
+            <span id="sort-mode-label" class="muted-counter">Nombre</span>
+          </div>
+        </div>
+        <div id="catalog-list" class="catalog-list"></div>
+      </section>
+
+      <aside id="setlist-panel" class="setlist-panel" aria-label="Setlist Activo">
+        <div class="setlist-body">
+          <div class="panel-header has-divider">
+            <div>
+              <h2 class="panel-title">Setlist Activo</h2>
+              <div class="setlist-meta-row">
+                <p id="setlist-subtitle" class="panel-subtitle">Misa · Entrada a Salida</p>
+                <button id="liturgy-season-btn" type="button" class="season-chip" title="Tiempo litúrgico según fecha (clic para alternar)">
+                  <span class="material-symbols-outlined season-chip-icon" aria-hidden="true">auto_awesome</span>
+                  <span id="liturgy-season-label">Adviento</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="panel-header-tools">
+              <span id="setlist-count" class="gold-counter">0 cantos</span>
+              <button id="btn-save-setlist" type="button" class="tiny-icon-btn" title="Guardar setlist actual" aria-label="Guardar setlist actual">
+                <span class="material-symbols-outlined">bookmark_add</span>
+              </button>
+              <button id="btn-load-setlist" type="button" class="tiny-icon-btn" title="Cargar setlist guardado" aria-label="Cargar setlist guardado">
+                <span class="material-symbols-outlined">folder_open</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="setlist-groups" class="setlist-groups"></div>
+        </div>
+
+        <button id="btn-start-stage" type="button" class="primary-cta">
+          <span class="material-symbols-outlined" aria-hidden="true">menu_book</span>
+          <span>Iniciar Presentación en Atril</span>
+        </button>
+      </aside>
+    </main>
+  </section>
+
+  <!-- =========================================================
+       VISTA 3: ATRIL EN VIVO
+       ========================================================= -->
+  <section id="view-stage" class="view stage-screen" aria-label="Atril en Vivo">
+    <header class="top-bar">
+      <div class="top-bar-left">
+        <button type="button" class="brand-link" data-go-view="view-lobby">Trío Le´Garbo</button>
+        <button id="stage-profile-btn" type="button" class="pill-btn">
+          <span class="material-symbols-outlined pill-icon" aria-hidden="true">group</span>
+          <span id="stage-mode-label">Trío</span>
+        </button>
+      </div>
+
+      <div class="header-members" aria-label="Integrantes en sesión">
+        <span class="mini-status" data-member="hector"><span class="status-dot" aria-hidden="true"></span><span>Héctor</span></span>
+        <span class="mini-status" data-member="sandra" data-trio-only="true"><span class="status-dot" aria-hidden="true"></span><span>Sandra</span></span>
+        <span class="mini-status" data-member="rodolfo" data-trio-only="true"><span class="status-dot" aria-hidden="true"></span><span>Rodolfo</span></span>
+      </div>
+
+      <div class="stage-quick-controls">
+        <div class="segmented-pill" role="group" aria-label="Selector de tono">
+          <button id="key-down" type="button" class="seg-btn" aria-label="Bajar medio tono">-</button>
+          <span id="current-key" class="seg-value">G</span>
+          <button id="key-up" type="button" class="seg-btn" aria-label="Subir medio tono">+</button>
+        </div>
+
+        <div class="segmented-pill" role="group" aria-label="Tamaño de letra">
+          <button id="font-down" type="button" class="seg-btn" aria-label="Reducir letra">A-</button>
+          <button id="font-up" type="button" class="seg-btn" aria-label="Aumentar letra">A+</button>
+        </div>
+      </div>
+    </header>
+
+    <main id="lyric-viewport" class="stage-main">
+      <div class="song-header">
+        <div>
+          <h1 id="song-title" class="song-title">Sabor a Mí</h1>
+          <p id="song-meta" class="song-meta">Bolero Acústico · 72 BPM</p>
+        </div>
+        <div class="stage-song-actions">
+          <button id="btn-edit-stage-song" type="button" class="pill-btn">
+            <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+            <span>Editar</span>
+          </button>
+          <span class="key-badge">Capo 0 · Tono <strong id="meta-key">G</strong></span>
+        </div>
+      </div>
+
+      <div id="verses-container" class="verses-container"></div>
+    </main>
+
+    <nav class="stage-dock" aria-label="Controles de atril en vivo">
+      <div class="dock-inner">
+        <button id="prev-song" type="button" class="dock-btn">
+          <span class="material-symbols-outlined" aria-hidden="true">skip_previous</span>
+          <span>Canción Anterior</span>
+        </button>
+
+        <div class="scroll-cluster" aria-label="Control de auto-scroll">
+          <button id="toggle-scroll" type="button" class="scroll-play-btn">
+            <span id="scroll-icon" class="material-symbols-outlined" aria-hidden="true">play_arrow</span>
+            <span id="scroll-label">Play</span>
+          </button>
+          <button id="speed-down" type="button" class="scroll-step-btn" aria-label="Alentar auto-scroll">-</button>
+          <span id="speed-readout" class="scroll-speed-readout">0.0×</span>
+          <button id="speed-up" type="button" class="scroll-step-btn" aria-label="Acelerar auto-scroll">+</button>
+        </div>
+
+        <button id="next-song" type="button" class="dock-btn">
+          <span>Siguiente Canción</span>
+          <span class="material-symbols-outlined" aria-hidden="true">skip_next</span>
+        </button>
+
+        <button type="button" class="dock-btn is-gold" data-go-view="view-repertoire">
+          <span class="material-symbols-outlined" aria-hidden="true">queue_music</span>
+          <span>Setlist</span>
+        </button>
+      </div>
+    </nav>
+  </section>
+
+  <!-- =========================================================
+       MODAL: AFINADOR RÁPIDO
+       ========================================================= -->
+  <div id="modal-tuner" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="tuner-title">
+      <div class="modal-head">
+        <h2 id="tuner-title" class="panel-title">Afinador de Guitarra</h2>
+        <button type="button" class="close-modal" data-close-modal="modal-tuner" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <p class="panel-subtitle">Toca una cuerda para tono de referencia o activa el micrófono.</p>
+      <div class="tuner-strings" id="tuner-strings">
+        <button type="button" class="string-btn" data-freq="82.41" data-note="E2">6ª · E</button>
+        <button type="button" class="string-btn" data-freq="110.00" data-note="A2">5ª · A</button>
+        <button type="button" class="string-btn" data-freq="146.83" data-note="D3">4ª · D</button>
+        <button type="button" class="string-btn" data-freq="196.00" data-note="G3">3ª · G</button>
+        <button type="button" class="string-btn" data-freq="246.94" data-note="B3">2ª · B</button>
+        <button type="button" class="string-btn" data-freq="329.63" data-note="E4">1ª · E</button>
+      </div>
+      <div class="tuner-readout">
+        <span id="tuner-note" class="tuner-note">--</span>
+        <span id="tuner-status" class="panel-subtitle">Listo para escuchar o dar tono</span>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-mic-tuner" type="button" class="primary-cta">Activar Micrófono</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL: NUEVA CANCIÓN (FORMATO CHORDPRO)
+       ========================================================= -->
+  <div id="modal-editor" class="modal-backdrop" hidden>
+    <div class="modal-card modal-wide modal-editor-split" role="dialog" aria-modal="true" aria-labelledby="editor-title">
+      <div class="modal-head">
+        <h2 id="editor-title" class="panel-title">Agregar Canción al Repertorio</h2>
+        <button type="button" class="close-modal" data-close-modal="modal-editor" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <form id="new-song-form" class="editor-form">
+        <div class="editor-split-grid">
+          <div class="editor-input-pane">
+            <div class="form-row">
+              <label class="field">
+                <span>Título</span>
+                <input id="new-title" type="text" required placeholder="Ej. Caminemos">
+              </label>
+              <label class="field">
+                <span>Tipo de repertorio</span>
+                <select id="new-repertoire-type">
+                  <option value="religioso">Religioso</option>
+                  <option value="secular">Secular (no religioso)</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Categoría / estilo</span>
+                <select id="new-genre">
+                  <option value="Litúrgico" data-scope="religioso">Litúrgico</option>
+                  <option value="Religioso / Sacro" data-scope="religioso">Religioso / Sacro</option>
+                  <option value="Otro religioso" data-scope="religioso">Otro religioso</option>
+                  <option value="Bolero" data-scope="secular">Bolero</option>
+                  <option value="Ranchera" data-scope="secular">Ranchera</option>
+                  <option value="Balada" data-scope="secular">Balada</option>
+                  <option value="Trova" data-scope="secular">Trova</option>
+                  <option value="Cumbia" data-scope="secular">Cumbia</option>
+                  <option value="Otro" data-scope="secular">Otro estilo secular</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-row">
+              <label class="field">
+                <span>Tono base (notación americana)</span>
+                <select id="new-key" required>
+                  <option value="C">C</option>
+                  <option value="Cm">Cm</option>
+                  <option value="C#">C#</option>
+                  <option value="C#m">C#m</option>
+                  <option value="D">D</option>
+                  <option value="Dm">Dm</option>
+                  <option value="Eb">Eb</option>
+                  <option value="Ebm">Ebm</option>
+                  <option value="E">E</option>
+                  <option value="Em">Em</option>
+                  <option value="F">F</option>
+                  <option value="Fm">Fm</option>
+                  <option value="F#">F#</option>
+                  <option value="F#m">F#m</option>
+                  <option value="G" selected>G</option>
+                  <option value="Gm">Gm</option>
+                  <option value="Ab">Ab</option>
+                  <option value="Abm">Abm</option>
+                  <option value="A">A</option>
+                  <option value="Am">Am</option>
+                  <option value="Bb">Bb</option>
+                  <option value="Bbm">Bbm</option>
+                  <option value="B">B</option>
+                  <option value="Bm">Bm</option>
+                </select>
+              </label>
+              <label id="new-moment-field" class="field">
+                <span>Parte de Misa o categoría religiosa</span>
+                <select id="new-moment">
+                  <optgroup label="Misa">
+                    <option value="Entrada" data-scope="religioso">Entrada</option>
+                    <option value="Kirie" data-scope="religioso">Kirie</option>
+                    <option value="Gloria" data-scope="religioso">Gloria</option>
+                    <option value="Aleluya" data-scope="religioso">Aleluya</option>
+                    <option value="Ofertorio" data-scope="religioso">Ofertorio</option>
+                    <option value="Santo" data-scope="religioso">Santo</option>
+                    <option value="Padre nuestro" data-scope="religioso">Padre nuestro</option>
+                    <option value="Cordero" data-scope="religioso">Cordero</option>
+                    <option value="Comunión" data-scope="religioso">Comunión</option>
+                    <option value="Salida" data-scope="religioso">Salida</option>
+                  </optgroup>
+                  <optgroup label="Religioso general">
+                    <option value="Religioso general" data-scope="religioso">Religioso general</option>
+                  </optgroup>
+                </select>
+              </label>
+            </div>
+            <label class="field lyrics-format-field">
+              <span>Formato de la letra</span>
+              <select id="lyrics-input-mode">
+                <option value="chordpro">Ya está en ChordPro (acordes entre corchetes)</option>
+                <option value="convert">Acordes arriba de la letra (convertir al guardar)</option>
+              </select>
+              <small id="lyrics-input-help" class="panel-subtitle">Escribe o pega los acordes entre corchetes junto a la letra.</small>
+            </label>
+            <div class="editor-toolbar">
+              <button id="btn-convert-chords" type="button" class="tool-chip is-gold">
+                <span class="material-symbols-outlined" aria-hidden="true">auto_fix_high</span>
+                <span>Convertir ahora</span>
+              </button>
+              <div class="section-tags" role="group" aria-label="Insertar sección">
+                <button type="button" class="tag-insert-btn" data-section-tag="INTRO">[INTRO]</button>
+                <button type="button" class="tag-insert-btn" data-section-tag="ESTROFA">[ESTROFA]</button>
+                <button type="button" class="tag-insert-btn" data-section-tag="CORO">[CORO]</button>
+                <button type="button" class="tag-insert-btn" data-section-tag="PUENTE">[PUENTE]</button>
+              </div>
+              <span id="chord-convert-status" class="panel-subtitle" aria-live="polite"></span>
+            </div>
+            <label class="field">
+              <span id="lyrics-textarea-label">Letra en ChordPro</span>
+              <textarea id="new-chordpro" rows="10" required placeholder="[G]Caminemos juntos [Em]por la vida..."></textarea>
+            </label>
+            <div class="modal-actions editor-footer-btns">
+              <button id="btn-save-song" type="submit" class="primary-cta">Guardar en Repertorio</button>
+              <button id="btn-delete-song" type="button" class="danger-cta" hidden>
+                <span class="material-symbols-outlined" aria-hidden="true">delete</span>
+                <span>Eliminar canción</span>
+              </button>
+            </div>
+          </div>
+          <aside class="editor-preview-pane" aria-label="Vista previa en vivo">
+            <div class="preview-header">
+              <strong>Vista previa</strong>
+              <span class="panel-subtitle">Acordes dorados sobre la letra</span>
+            </div>
+            <div id="editor-preview-canvas" class="preview-canvas" aria-live="polite"></div>
+          </aside>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="songs.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
