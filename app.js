@@ -118,10 +118,10 @@
       artist: song.artist || '',
       capo: Number.isFinite(Number(song.capo)) ? Number(song.capo) : 0,
       notes: song.notes || '',
-      lyricsInputMode: song.lyricsInputMode === 'convert' ? 'convert' : 'chordpro',
+      lyricsInputMode: song.lyricsInputMode === 'chordpro' ? 'chordpro' : 'convert',
       lyricsSource: typeof song.lyricsSource === 'string'
         ? song.lyricsSource
-        : song.chordPro || ''
+        : convertChordProToChordLines(song.chordPro || '')
     });
   }
 
@@ -488,6 +488,30 @@
     });
 
     return result + lyricLine.slice(lastPosition);
+  }
+
+  function convertChordProToChordLines(text) {
+    return text.replace(/\r\n/g, '\n').split('\n').map((line) => {
+      if (!line.trim() || getSectionTag(line)) return line;
+
+      const groups = parseChordProLine(line);
+      if (!groups.some((group) => group.chord)) return line;
+
+      let lyricPosition = 0;
+      let chordLine = '';
+      let lyricLine = '';
+
+      groups.forEach((group) => {
+        if (group.chord) {
+          const padding = ' '.repeat(Math.max(0, lyricPosition - chordLine.length));
+          chordLine += padding + group.chord;
+        }
+        lyricLine += group.lyric || '';
+        lyricPosition += (group.lyric || '').length;
+      });
+
+      return `${chordLine.trimEnd()}\n${lyricLine}`;
+    }).join('\n');
   }
 
   function convertChordLinesToChordPro(text) {
@@ -1428,7 +1452,7 @@
     document.getElementById('new-artist').value = draft.artist || '';
     document.getElementById('new-capo').value = draft.capo || '0';
     document.getElementById('new-notes').value = draft.notes || '';
-    document.getElementById('lyrics-input-mode').value = draft.inputMode === 'convert' ? 'convert' : 'chordpro';
+    document.getElementById('lyrics-input-mode').value = draft.inputMode === 'chordpro' ? 'chordpro' : 'convert';
     document.getElementById('new-chordpro').value = draft.lyricsSource ?? draft.chordPro ?? '';
     const advanced = document.querySelector('.editor-advanced');
     advanced.open = Boolean(draft.artist || draft.notes || Number(draft.capo) > 0);
@@ -1484,9 +1508,7 @@
       document.getElementById('new-artist').value = song.artist || '';
       document.getElementById('new-capo').value = String(song.capo || 0);
       document.getElementById('new-notes').value = song.notes || '';
-      document.getElementById('lyrics-input-mode').value = song.lyricsInputMode === 'convert'
-        ? 'convert'
-        : 'chordpro';
+      document.getElementById('lyrics-input-mode').value = song.lyricsInputMode;
       document.getElementById('new-chordpro').value = song.lyricsSource;
       document.querySelector('.editor-advanced').open = Boolean(
         song.artist || song.notes || song.capo || song.genre
