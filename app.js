@@ -3,6 +3,7 @@
   const NOTES_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const NOTES_FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
   const STORAGE_KEY = 'trio_legarbo_state_v2';
+  const EDITOR_DRAFT_KEY = STORAGE_KEY + '_editor_drafts';
 
   const MASS_PARTS = [
     'Entrada',
@@ -26,8 +27,14 @@
 
   let songs = Array.isArray(window.INITIAL_SONGS) ? window.INITIAL_SONGS.slice() : [];
   let savedSetlists = [];
+  let hasSavedSetlists = false;
   let manualSeason = null;
   let editingSongId = null;
+  let catalogSongIds = [];
+  let stageSongIds = null;
+  let stageReturnPanel = 'setlist';
+  let editorDraftTimer = null;
+  let editorDraftReadError = false;
 
   let state = {
     mode: 'trio',
@@ -42,6 +49,7 @@
     scrollStepIndex: 2,
     hiddenMassParts: [],
     quickAddPart: 'Entrada',
+    currentSetlistId: null,
     setlistsByCategory: {
       'Misas': ['vienen-con-alegria', 'vino-y-pan', 'pescador-de-hombres', 'alma-misionera'],
       [RELIGIOUS_GENERAL_CATEGORY]: [],
@@ -80,11 +88,6 @@
     return Array.from(new Set(categories)).sort((a, b) => a.localeCompare(b, 'es'));
   }
 
-  function getSongDestinationCategory(scope, moment) {
-    if (scope === 'secular') return 'Eventos';
-    return MASS_PARTS.includes(moment) ? 'Misas' : RELIGIOUS_GENERAL_CATEGORY;
-  }
-
   function normalizeSong(song) {
     const scope = getSongScope(song);
     let category = song.category;
@@ -107,7 +110,10 @@
       category,
       genre,
       repertoireType: scope,
-      moment
+      moment,
+      artist: song.artist || '',
+      capo: Number.isFinite(Number(song.capo)) ? Number(song.capo) : 0,
+      notes: song.notes || ''
     });
   }
 
@@ -169,6 +175,7 @@
       const presets = JSON.parse(localStorage.getItem(STORAGE_KEY + '_presets'));
       if (Array.isArray(presets)) {
         savedSetlists = presets;
+        hasSavedSetlists = true;
       }
     } catch (_) {}
     if (state.setlistsByCategory && Array.isArray(state.setlistsByCategory.Religioso)) {
@@ -187,10 +194,32 @@
     ));
     songs = songs.map(normalizeSong);
     sanitizeSetlistsByScope();
+
+    if (!hasSavedSetlists) {
+      [
+        ['Misas', 'Misa principal'],
+        ['Eventos', 'Set inicial']
+      ].forEach(([category, name]) => {
+        const songIds = state.setlistsByCategory[category] || [];
+        if (songIds.length) {
+          savedSetlists.push({ id: `set-${category}-${Date.now()}`, name, category, songIds: songIds.slice() });
+        }
+      });
+    }
+
+    if (!savedSetlists.some((setlist) => setlist.id === state.currentSetlistId)) {
+      state.currentSetlistId = null;
+    }
   }
 
   function saveState() {
     try {
+      const activeSetlist = savedSetlists.find((setlist) => (
+        setlist.id === state.currentSetlistId && setlist.category === state.category
+      ));
+      if (activeSetlist) {
+        activeSetlist.songIds = getActiveSetlistIds().slice();
+      }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       localStorage.setItem(STORAGE_KEY + '_songs', JSON.stringify(songs));
       localStorage.setItem(STORAGE_KEY + '_presets', JSON.stringify(savedSetlists));
@@ -204,7 +233,14 @@
     return state.setlistsByCategory[state.category];
   }
 
+  function getCurrentSetlist() {
+    return savedSetlists.find((setlist) => (
+      setlist.id === state.currentSetlistId && setlist.category === state.category
+    )) || null;
+  }
+
   function showView(viewId) {
+    if (viewId !== 'view-repertoire') closeSongPicker();
     document.querySelectorAll('.view').forEach((v) => v.classList.remove('is-active'));
     const target = document.getElementById(viewId);
     if (target) target.classList.add('is-active');
@@ -375,6 +411,15 @@
     return tokens.length ? tokens : null;
   }
 
+  function looksLikeChordLine(line) {
+    const tokens = line.trim().split(/\s+/).filter(Boolean);
+    return tokens.length > 0 && tokens.every((token) => {
+      if (/^[|,]+$/.test(token)) return true;
+      return /^[A-H](?:#|b)?(?:m|maj|sus|dim|aug|add)?\d*(?:[b#]\d+)?(?:sus[24]|add\d+)?$/i.test(token)
+        || /^(?:do|re|mi|fa|sol|la|si)(?:#|b)?(?:m|maj|sus|dim|aug|add)?\d*(?:[b#]\d+)?(?:sus[24]|add\d+)?$/i.test(token);
+    });
+  }
+
   function insertChordsAtPositions(lyricLine, chords) {
     let result = '';
     let lastPosition = 0;
@@ -391,10 +436,12 @@
   function convertChordLinesToChordPro(text) {
     const lines = text.replace(/\r\n/g, '\n').split('\n');
     const convertedLines = [];
+    const warnings = [];
     const output = [];
 
     for (let index = 0; index < lines.length; index += 1) {
-      const chords = readChordLine(lines[index]);
+      const chordLine = lines[index];
+      const chords = readChordLine(chordLine);
       const lyricLine = lines[index + 1];
       if (
         chords &&
@@ -407,19 +454,24 @@
         convertedLines.push(index);
         index += 1;
       } else {
-        output.push(lines[index]);
+        output.push(chordLine);
+        if (looksLikeChordLine(chordLine)) {
+          const reason = !chords
+            ? 'contiene un acorde que no pude reconocer'
+            : 'no tiene una línea de letra compatible debajo';
+          warnings.push(`Línea ${index + 1}: ${reason}.`);
+        }
       }
     }
 
-    return { text: output.join('\n'), convertedCount: convertedLines.length };
+    return { text: output.join('\n'), convertedCount: convertedLines.length, warnings };
   }
 
-  function getEditorChordProText() {
-    const textarea = document.getElementById('new-chordpro');
-    const mode = document.getElementById('lyrics-input-mode').value;
-    return mode === 'convert'
-      ? convertChordLinesToChordPro(textarea.value).text
-      : textarea.value;
+  function setChordConvertStatus(message, isWarning) {
+    const status = document.getElementById('chord-convert-status');
+    status.textContent = message;
+    status.classList.toggle('is-warning', Boolean(isWarning));
+    status.dataset.liveWarning = String(Boolean(isWarning));
   }
 
   function syncEditorLyricsMode() {
@@ -430,10 +482,10 @@
     const textareaLabel = document.getElementById('lyrics-textarea-label');
     const textarea = document.getElementById('new-chordpro');
 
-    convertButton.hidden = !isConvertMode;
+    convertButton.hidden = false;
     help.textContent = isConvertMode
-      ? 'Pega cada línea de acordes encima de la letra; se convertirá al guardar.'
-      : 'Escribe o pega los acordes entre corchetes junto a la letra.';
+      ? 'Pega los acordes encima de cada línea de letra. Al convertir, se avisará si alguna línea queda sin interpretar.'
+      : 'Pega ChordPro o usa la conversión para acomodar líneas de acordes encima de la letra.';
     textareaLabel.textContent = isConvertMode
       ? 'Acordes en una línea y letra debajo'
       : 'Letra en ChordPro';
@@ -448,7 +500,17 @@
     if (!canvas || !textarea) return;
 
     canvas.innerHTML = '';
-    const content = getEditorChordProText().trim();
+    const mode = document.getElementById('lyrics-input-mode').value;
+    const conversion = mode === 'convert'
+      ? convertChordLinesToChordPro(textarea.value)
+      : { text: textarea.value, warnings: [] };
+    if (conversion.warnings.length) {
+      setChordConvertStatus(conversion.warnings.join(' '), true);
+    } else if (document.getElementById('chord-convert-status').dataset.liveWarning === 'true') {
+      setChordConvertStatus('', false);
+    }
+
+    const content = conversion.text.trim();
     if (!content) {
       const empty = document.createElement('p');
       empty.className = 'panel-subtitle';
@@ -501,8 +563,10 @@
     if (!song) {
       document.getElementById('song-title').textContent = 'Sin canciones';
       document.getElementById('song-meta').textContent = '';
+      document.getElementById('song-notes').hidden = true;
       document.getElementById('current-key').textContent = '—';
       document.getElementById('meta-key').textContent = '—';
+      document.getElementById('meta-capo').textContent = '0';
       document.getElementById('verses-container').innerHTML = '';
       if (editButton) editButton.disabled = true;
       return;
@@ -511,11 +575,15 @@
 
     const activeKey = transposeChord(song.baseKey, state.semitoneOffset);
     document.getElementById('song-title').textContent = song.title;
-    document.getElementById('song-meta').textContent = [song.meta, song.genre || song.category]
+    document.getElementById('song-meta').textContent = [song.artist, song.meta, song.genre || song.category]
       .filter(Boolean)
       .join(' · ');
+    const notes = document.getElementById('song-notes');
+    notes.textContent = song.notes || '';
+    notes.hidden = !song.notes;
     document.getElementById('current-key').textContent = activeKey;
     document.getElementById('meta-key').textContent = activeKey;
+    document.getElementById('meta-capo').textContent = String(song.capo || 0);
 
     document.documentElement.style.setProperty('--lyric-size', state.lyricSize + 'px');
     document.documentElement.style.setProperty('--chord-size', Math.max(16, state.lyricSize - 8) + 'px');
@@ -628,6 +696,8 @@
   function renderCatalog() {
     updateCatalogHeaderUI();
     syncCatalogGenreFilter();
+    const searchInput = document.getElementById('search-input');
+    if (searchInput && searchInput.value !== state.search) searchInput.value = state.search;
 
     const q = state.search.trim().toLowerCase();
     const expectedScope = getCategoryScope(state.category);
@@ -638,7 +708,7 @@
       if (state.genreFilter && s.genre !== state.genreFilter) {
         return false;
       }
-      const hay = [s.title, s.meta, s.baseKey, s.genre, s.category, s.chordPro]
+      const hay = [s.title, s.artist, s.notes, s.meta, s.baseKey, s.genre, s.category, s.chordPro]
         .filter(Boolean)
         .join(' ')
         .toLowerCase();
@@ -652,6 +722,7 @@
       }
       return a.title.localeCompare(b.title, 'es');
     });
+    catalogSongIds = filtered.map((song) => song.id);
 
     const sortLabel = document.getElementById('sort-mode-label');
     if (sortLabel) sortLabel.textContent = state.sortBy === 'genre' ? 'Género' : 'Nombre';
@@ -676,9 +747,26 @@
       const card = document.createElement('article');
       card.className = 'catalog-card';
       const cardMeta = [song.genre, song.meta].filter(Boolean).join(' · ');
+      const activeSetlist = activeMobilePanel === 'setlist' ? getCurrentSetlist() : null;
+      const alreadyAdded = activeSetlist && Array.isArray(activeSetlist.songIds) &&
+        activeSetlist.songIds.includes(song.id);
+      const allowDuplicates = activeSetlist && activeSetlist.allowDuplicates === true;
+      const addButton = activeSetlist
+        ? `<button type="button" class="add-to-active-set-btn${alreadyAdded && !allowDuplicates ? ' is-added' : ''}"
+              data-id="${song.id}" aria-label="${alreadyAdded && !allowDuplicates ? 'Agregada' : `Agregar ${song.title} al set list`}"
+              title="${alreadyAdded && !allowDuplicates ? 'Agregada al set list' : 'Agregar al set list'}"
+              ${alreadyAdded && !allowDuplicates ? 'disabled' : ''}>
+              <span class="material-symbols-outlined">${alreadyAdded && !allowDuplicates ? 'check' : 'add'}</span>
+              <span>${alreadyAdded && !allowDuplicates ? 'Agregada' : 'Agregar'}</span>
+            </button>`
+        : `<button type="button" class="circle-btn add-song-btn" data-id="${song.id}" aria-label="Agregar ${song.title}">
+             <span class="material-symbols-outlined">add</span>
+           </button>`;
       card.innerHTML = `
         <div>
-          <h3 class="catalog-card-title">${song.title}</h3>
+          <button type="button" class="catalog-card-title open-catalog-song" data-id="${song.id}" aria-label="Ver letra de ${song.title}" title="Ver letra">
+            ${song.title}
+          </button>
           <p class="catalog-card-meta">${cardMeta}</p>
         </div>
         <div class="catalog-card-actions">
@@ -686,16 +774,116 @@
           <button type="button" class="circle-btn edit-song-btn" data-id="${song.id}" aria-label="Editar ${song.title}" title="Editar canción">
             <span class="material-symbols-outlined">edit</span>
           </button>
-          <button type="button" class="circle-btn add-song-btn" data-id="${song.id}" aria-label="Agregar ${song.title}">
-            <span class="material-symbols-outlined">add</span>
-          </button>
+          ${addButton}
         </div>
       `;
       list.appendChild(card);
     });
   }
 
-  function createSetlistRow(song, choices, choiceType) {
+  function prepareSongForSetlist(song, category) {
+    const scope = getSongScope(song);
+    if (scope !== getCategoryScope(category)) {
+      alert('Esta canción no pertenece al tipo de repertorio del set list.');
+      return false;
+    }
+
+    if (category === 'Eventos') {
+      const targetGenres = getEventCategories(
+        songs.filter((candidate) => getSongScope(candidate) === 'secular')
+      );
+      if (targetGenres.includes(state.quickAddPart)) song.genre = state.quickAddPart;
+      song.category = 'Eventos';
+      song.moment = '';
+    } else if (category === 'Misas') {
+      if (MASS_PARTS.includes(state.quickAddPart)) song.moment = state.quickAddPart;
+      else if (!MASS_PARTS.includes(song.moment)) song.moment = MASS_PARTS[0];
+      song.category = 'Misas';
+    } else {
+      song.category = RELIGIOUS_GENERAL_CATEGORY;
+      song.moment = RELIGIOUS_GENERAL_MOMENT;
+    }
+    return true;
+  }
+
+  function addSongToSetlist(song, setlist, switchToSetlist) {
+    if (!Array.isArray(setlist.songIds)) setlist.songIds = [];
+    if (setlist.allowDuplicates !== true && setlist.songIds.includes(song.id)) return false;
+    if (!prepareSongForSetlist(song, setlist.category)) return false;
+
+    setlist.songIds.push(song.id);
+    state.category = setlist.category;
+    state.catalogScope = 'category';
+    state.currentSetlistId = setlist.id;
+    state.setlistsByCategory[setlist.category] = setlist.songIds.slice();
+    if (switchToSetlist) setActiveMobilePanel('setlist');
+    syncTabs();
+    renderSetlist();
+    renderCatalog();
+    saveState();
+    return true;
+  }
+
+  function showSongAddPopover(button, song) {
+    document.querySelectorAll('.song-add-popover').forEach((popover) => popover.remove());
+    const card = button.closest('.catalog-card');
+    if (!card) return;
+
+    const popover = document.createElement('div');
+    popover.className = 'song-add-popover';
+    const heading = document.createElement('strong');
+    heading.textContent = `Agregar “${song.title}”`;
+    popover.appendChild(heading);
+
+    const existing = savedSetlists.filter((setlist) => setlist.category === state.category);
+    const existingTitle = document.createElement('span');
+    existingTitle.className = 'song-add-popover-label';
+    existingTitle.textContent = 'Agregar a un set list existente';
+    popover.appendChild(existingTitle);
+
+    if (existing.length) {
+      existing.forEach((setlist) => {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.className = 'song-add-popover-option';
+        option.setAttribute('data-add-song-to-setlist', setlist.id);
+        option.setAttribute('data-song-id', song.id);
+        const alreadyAdded = Array.isArray(setlist.songIds) && setlist.songIds.includes(song.id);
+        if (alreadyAdded && setlist.allowDuplicates !== true) option.disabled = true;
+        option.textContent = `${setlist.name}${alreadyAdded && setlist.allowDuplicates !== true ? ' · Agregada' : ''}`;
+        popover.appendChild(option);
+      });
+    } else {
+      const empty = document.createElement('span');
+      empty.className = 'song-add-popover-empty';
+      empty.textContent = 'Aún no hay set lists en esta categoría.';
+      popover.appendChild(empty);
+    }
+
+    const createButton = document.createElement('button');
+    createButton.type = 'button';
+    createButton.className = 'song-add-popover-create';
+    createButton.setAttribute('data-create-setlist-with-song', song.id);
+    createButton.textContent = 'Crear nuevo set list con esta canción';
+    popover.appendChild(createButton);
+    card.appendChild(popover);
+  }
+
+  function openSongInStage(songId, songIds, returnPanel) {
+    if (!songs.some((song) => song.id === songId)) return;
+    state.currentSongId = songId;
+    stageSongIds = songIds.slice();
+    stageReturnPanel = returnPanel === 'catalog' ? 'catalog' : 'setlist';
+    const returnLabel = stageReturnPanel === 'catalog' ? 'Volver a Música' : 'Volver al Set list';
+    document.getElementById('stage-return-label').textContent = returnLabel;
+    document.getElementById('btn-return-repertoire').setAttribute('aria-label', returnLabel);
+    state.semitoneOffset = 0;
+    renderStage();
+    saveState();
+    showView('view-stage');
+  }
+
+  function createSetlistRow(song, choices, choiceType, order) {
     const row = document.createElement('div');
     row.className = 'setlist-item';
 
@@ -716,19 +904,20 @@
     }
 
     row.innerHTML = `
+      <span class="setlist-item-order" aria-label="Orden ${order}">${order}</span>
       <div class="setlist-item-info">
         <p class="setlist-item-title open-from-setlist" data-id="${song.id}">${song.title}</p>
         <span class="setlist-item-tone">Tono ${song.baseKey}</span>
       </div>
       <div class="setlist-item-controls">
         ${selectHtml}
-        <button type="button" class="circle-btn move-up-btn" data-id="${song.id}" aria-label="Subir">
+        <button type="button" class="circle-btn move-up-btn" data-index="${order - 1}" aria-label="Subir ${song.title}">
           <span class="material-symbols-outlined">arrow_upward</span>
         </button>
-        <button type="button" class="circle-btn move-down-btn" data-id="${song.id}" aria-label="Bajar">
+        <button type="button" class="circle-btn move-down-btn" data-index="${order - 1}" aria-label="Bajar ${song.title}">
           <span class="material-symbols-outlined">arrow_downward</span>
         </button>
-        <button type="button" class="circle-btn is-danger remove-setlist-btn" data-id="${song.id}" aria-label="Quitar ${song.title}">
+        <button type="button" class="circle-btn is-danger remove-setlist-btn" data-index="${order - 1}" aria-label="Quitar ${song.title}">
           <span class="material-symbols-outlined">close</span>
         </button>
       </div>
@@ -736,12 +925,104 @@
     return row;
   }
 
-  function renderSetlist() {
+  function renderSetlistLibrary() {
     const groupsContainer = document.getElementById('setlist-groups');
+    const titleEl = document.getElementById('setlist-panel-title');
+    const subtitleEl = document.getElementById('setlist-subtitle');
+    const countEl = document.getElementById('setlist-count');
+    const saveBtn = document.getElementById('btn-save-setlist');
+    const backBtn = document.getElementById('btn-load-setlist');
+    const seasonBtn = document.getElementById('liturgy-season-btn');
+    const startBtn = document.getElementById('btn-start-stage');
+    const grid = document.querySelector('.repertoire-grid');
+    if (grid) grid.setAttribute('data-setlist-detail', 'false');
+    document.getElementById('setlist-panel-title').hidden = false;
+    document.getElementById('setlist-name-input').hidden = true;
+    document.getElementById('setlist-duplicate-option').hidden = true;
+    document.getElementById('btn-open-song-picker').hidden = true;
+    closeSongPicker();
+
+    const categoryLabel = state.category === 'Misas'
+      ? 'Misas'
+      : state.category === 'Eventos'
+        ? 'Eventos'
+        : 'Religioso general';
+    titleEl.textContent = `Set lists de ${categoryLabel}`;
+    subtitleEl.textContent = 'Abre un set list o crea uno nuevo';
+    countEl.textContent = `${savedSetlists.filter((setlist) => setlist.category === state.category).length} set lists`;
+    saveBtn.hidden = true;
+    backBtn.hidden = true;
+    seasonBtn.style.display = 'none';
+    startBtn.hidden = true;
+
+    const createBtn = document.getElementById('btn-create-setlist');
+    createBtn.hidden = false;
     groupsContainer.innerHTML = '';
 
+    const categorySetlists = savedSetlists.filter((setlist) => setlist.category === state.category);
+    if (!categorySetlists.length) {
+      const emptyEl = document.createElement('p');
+      emptyEl.className = 'panel-subtitle';
+      emptyEl.textContent = 'Todavía no hay set lists. Usa + para crear el primero.';
+      groupsContainer.appendChild(emptyEl);
+      return;
+    }
+
+    categorySetlists.forEach((setlist) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'saved-setlist-card';
+      card.setAttribute('data-open-saved-setlist', setlist.id);
+
+      const info = document.createElement('span');
+      info.className = 'saved-setlist-info';
+      const name = document.createElement('strong');
+      name.textContent = setlist.name;
+      const summary = document.createElement('small');
+      const songCount = Array.isArray(setlist.songIds) ? setlist.songIds.length : 0;
+      summary.textContent = `${songCount} ${state.category === 'Misas' ? 'cantos' : 'canciones'}`;
+      info.append(name, summary);
+
+      const icon = document.createElement('span');
+      icon.className = 'material-symbols-outlined';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = 'chevron_right';
+      card.append(info, icon);
+      groupsContainer.appendChild(card);
+    });
+  }
+
+  function renderSetlist() {
+    if (!getCurrentSetlist()) {
+      renderSetlistLibrary();
+      return;
+    }
+    renderActiveSetlist();
+  }
+
+  function renderActiveSetlist() {
+    const groupsContainer = document.getElementById('setlist-groups');
+    groupsContainer.innerHTML = '';
+    const currentSetlist = getCurrentSetlist();
+    const grid = document.querySelector('.repertoire-grid');
+    if (grid) grid.setAttribute('data-setlist-detail', 'true');
+    document.getElementById('setlist-panel-title').hidden = true;
+    const nameInput = document.getElementById('setlist-name-input');
+    nameInput.hidden = false;
+    nameInput.value = currentSetlist.name;
+    document.getElementById('setlist-duplicate-option').hidden = false;
+    document.getElementById('allow-setlist-duplicates').checked = currentSetlist.allowDuplicates === true;
+    document.getElementById('btn-open-song-picker').hidden = activeMobilePanel !== 'setlist';
+    document.getElementById('btn-create-setlist').hidden = true;
+    document.getElementById('btn-save-setlist').hidden = false;
+    document.getElementById('btn-load-setlist').hidden = false;
+    document.getElementById('btn-start-stage').hidden = false;
+
     const activeIds = getActiveSetlistIds();
-    const items = activeIds.map((id) => songs.find((s) => s.id === id)).filter(Boolean);
+    const entries = activeIds
+      .map((id, index) => ({ song: songs.find((song) => song.id === id), order: index + 1 }))
+      .filter((entry) => entry.song);
+    const items = entries.map((entry) => entry.song);
 
     const seasonInfo = getActiveSeasonInfo();
     const seasonBtn = document.getElementById('liturgy-season-btn');
@@ -754,12 +1035,8 @@
     }
 
     if (state.category === 'Misas') {
-      const visibleItems = items.filter((song) => {
-        const moment = MASS_PARTS.includes(song.moment) ? song.moment : MASS_PARTS[0];
-        return !state.hiddenMassParts.includes(moment);
-      });
-      document.getElementById('setlist-count').textContent = `${visibleItems.length} cantos`;
-      document.getElementById('setlist-subtitle').textContent = 'Misa · Entrada a Salida';
+      document.getElementById('setlist-count').textContent = `${items.length} cantos`;
+      document.getElementById('setlist-subtitle').textContent = 'Misa · Secciones de Entrada a Salida';
 
       const tipEl = document.createElement('p');
       tipEl.className = 'season-note';
@@ -768,9 +1045,9 @@
 
       MASS_PARTS.forEach((partName) => {
         const isHidden = state.hiddenMassParts.includes(partName);
-        const partSongs = isHidden
+        const partEntries = isHidden
           ? []
-          : items.filter((song) => {
+          : entries.filter(({ song }) => {
               const moment = MASS_PARTS.includes(song.moment) ? song.moment : MASS_PARTS[0];
               return moment === partName;
             });
@@ -783,8 +1060,8 @@
         titleEl.className = 'moment-label';
         titleEl.textContent = isHidden
           ? `${partName} · Oculta`
-          : partSongs.length
-            ? `${partName} (${partSongs.length})`
+          : partEntries.length
+            ? `${partName} (${partEntries.length})`
             : partName;
 
         const actionsEl = document.createElement('div');
@@ -816,7 +1093,9 @@
         header.appendChild(actionsEl);
         block.appendChild(header);
 
-        partSongs.forEach((song) => block.appendChild(createSetlistRow(song, MASS_PARTS, 'moment')));
+        partEntries.forEach((entry) => (
+          block.appendChild(createSetlistRow(entry.song, MASS_PARTS, 'moment', entry.order))
+        ));
         groupsContainer.appendChild(block);
       });
     } else if (state.category === RELIGIOUS_GENERAL_CATEGORY) {
@@ -833,27 +1112,17 @@
           </button>
         </div>
       `;
-      items.forEach((song) => block.appendChild(createSetlistRow(song)));
+      entries.forEach((entry) => (
+        block.appendChild(createSetlistRow(entry.song, null, null, entry.order))
+      ));
       groupsContainer.appendChild(block);
     } else {
       document.getElementById('setlist-count').textContent = `${items.length} temas`;
-      document.getElementById('setlist-subtitle').textContent = 'Eventos · canciones por categoría';
-
+      document.getElementById('setlist-subtitle').textContent = 'Eventos · lista ordenada';
       const eventCategories = getEventCategories(items);
-      eventCategories.forEach((category) => {
-        const categorySongs = items.filter((song) => (song.genre || 'Otro') === category);
-        const block = document.createElement('div');
-        block.innerHTML = `
-          <div class="moment-header">
-            <h3 class="moment-label">${category} (${categorySongs.length})</h3>
-            <button type="button" class="tiny-icon-btn add-for-part-btn" data-part="${category}" aria-label="Agregar a ${category}">
-              <span class="material-symbols-outlined">add</span>
-            </button>
-          </div>
-        `;
-        categorySongs.forEach((song) => block.appendChild(createSetlistRow(song, eventCategories, 'genre')));
-        groupsContainer.appendChild(block);
-      });
+      entries.forEach((entry) => (
+        groupsContainer.appendChild(createSetlistRow(entry.song, eventCategories, 'genre', entry.order))
+      ));
     }
   }
 
@@ -871,14 +1140,16 @@
   }
 
   function syncEditorScopeFields() {
+    const destination = document.getElementById('new-destination-category').value;
     const scopeSelect = document.getElementById('new-repertoire-type');
     const genreSelect = document.getElementById('new-genre');
     const momentSelect = document.getElementById('new-moment');
     const momentField = document.getElementById('new-moment-field');
     if (!scopeSelect || !genreSelect || !momentSelect || !momentField) return;
 
-    const targetScope = scopeSelect.value;
-    momentField.hidden = targetScope !== 'religioso';
+    const targetScope = destination === 'Eventos' ? 'secular' : 'religioso';
+    scopeSelect.value = targetScope;
+    momentField.hidden = destination !== 'Misas';
 
     Array.from(genreSelect.options).forEach((opt) => {
       const optScope = opt.getAttribute('data-scope') || 'secular';
@@ -892,8 +1163,9 @@
     }
 
     Array.from(momentSelect.options).forEach((opt) => {
-      const optScope = opt.getAttribute('data-scope') || 'secular';
-      const allowed = targetScope === 'religioso' && optScope === 'religioso';
+      const allowed = destination === 'Misas'
+        ? MASS_PARTS.includes(opt.value)
+        : destination === RELIGIOUS_GENERAL_CATEGORY && opt.value === RELIGIOUS_GENERAL_MOMENT;
       opt.hidden = !allowed;
       opt.disabled = !allowed;
     });
@@ -903,7 +1175,109 @@
     if (momentSelect.selectedOptions[0] && momentSelect.selectedOptions[0].disabled) {
       const firstMoment = Array.from(momentSelect.options).find((opt) => !opt.disabled);
       if (firstMoment) momentSelect.value = firstMoment.value;
+      else momentSelect.value = '';
     }
+  }
+
+  function setEditorDraftStatus(message, isError) {
+    const status = document.getElementById('editor-draft-status');
+    status.textContent = message;
+    status.classList.toggle('is-error', Boolean(isError));
+  }
+
+  function readEditorDrafts() {
+    editorDraftReadError = false;
+    try {
+      const raw = localStorage.getItem(EDITOR_DRAFT_KEY);
+      if (!raw) return {};
+      const drafts = JSON.parse(raw);
+      if (!drafts || typeof drafts !== 'object' || Array.isArray(drafts)) {
+        throw new Error('formato de borrador inválido');
+      }
+      return drafts;
+    } catch (error) {
+      editorDraftReadError = true;
+      setEditorDraftStatus(`No se pudo leer el borrador guardado: ${error.message}`, true);
+      return null;
+    }
+  }
+
+  function getEditorDraft(songId) {
+    const drafts = readEditorDrafts();
+    return drafts ? drafts[songId || 'new'] || null : null;
+  }
+
+  function clearEditorDraft(songId) {
+    const drafts = readEditorDrafts();
+    if (!drafts) return;
+    delete drafts[songId || 'new'];
+    try {
+      if (Object.keys(drafts).length) {
+        localStorage.setItem(EDITOR_DRAFT_KEY, JSON.stringify(drafts));
+      } else {
+        localStorage.removeItem(EDITOR_DRAFT_KEY);
+      }
+    } catch (error) {
+      setEditorDraftStatus(`No se pudo limpiar el borrador: ${error.message}`, true);
+    }
+  }
+
+  function saveEditorDraft() {
+    const modal = document.getElementById('modal-editor');
+    if (!modal || modal.hidden) return;
+    const draftId = editingSongId || 'new';
+    const draft = {
+      title: document.getElementById('new-title').value,
+      category: document.getElementById('new-destination-category').value,
+      genre: document.getElementById('new-genre').value,
+      moment: document.getElementById('new-moment').value,
+      baseKey: document.getElementById('new-key').value,
+      artist: document.getElementById('new-artist').value,
+      capo: document.getElementById('new-capo').value,
+      notes: document.getElementById('new-notes').value,
+      inputMode: document.getElementById('lyrics-input-mode').value,
+      chordPro: document.getElementById('new-chordpro').value
+    };
+    const drafts = readEditorDrafts();
+    if (!drafts) return;
+    drafts[draftId] = draft;
+    try {
+      localStorage.setItem(EDITOR_DRAFT_KEY, JSON.stringify(drafts));
+      setEditorDraftStatus('Borrador guardado automáticamente en este dispositivo.', false);
+    } catch (error) {
+      setEditorDraftStatus(`No se pudo guardar el borrador: ${error.message}`, true);
+    }
+  }
+
+  function scheduleEditorDraftSave() {
+    window.clearTimeout(editorDraftTimer);
+    editorDraftTimer = window.setTimeout(saveEditorDraft, 300);
+  }
+
+  function restoreEditorDraft(draft) {
+    const category = ['Misas', RELIGIOUS_GENERAL_CATEGORY, 'Eventos'].includes(draft.category)
+      ? draft.category
+      : 'Misas';
+    document.getElementById('new-destination-category').value = category;
+    syncEditorScopeFields();
+    document.getElementById('new-title').value = draft.title || '';
+    setEditorSelectValue(document.getElementById('new-genre'), draft.genre, getCategoryScope(category));
+    setEditorSelectValue(document.getElementById('new-key'), draft.baseKey);
+    if (category !== 'Eventos') {
+      setEditorSelectValue(
+        document.getElementById('new-moment'),
+        category === 'Misas' && MASS_PARTS.includes(draft.moment)
+          ? draft.moment
+          : RELIGIOUS_GENERAL_MOMENT
+      );
+    }
+    document.getElementById('new-artist').value = draft.artist || '';
+    document.getElementById('new-capo').value = draft.capo || '0';
+    document.getElementById('new-notes').value = draft.notes || '';
+    document.getElementById('lyrics-input-mode').value = draft.inputMode === 'convert' ? 'convert' : 'chordpro';
+    document.getElementById('new-chordpro').value = draft.chordPro || '';
+    const advanced = document.querySelector('.editor-advanced');
+    advanced.open = Boolean(draft.artist || draft.notes || Number(draft.capo) > 0);
   }
 
   function setEditorSelectValue(select, value, scope) {
@@ -928,15 +1302,19 @@
     document.getElementById('editor-title').textContent = song
       ? 'Editar canción'
       : 'Agregar Canción al Repertorio';
-    document.getElementById('btn-save-song').textContent = song
-      ? 'Guardar cambios'
-      : 'Guardar en Repertorio';
     document.getElementById('btn-delete-song').hidden = !song;
+    document.getElementById('btn-save-another').hidden = Boolean(song);
+    document.querySelector('.editor-advanced').open = false;
 
     const scope = song ? getSongScope(song) : getCategoryScope(state.category);
+    const category = song
+      ? song.category
+      : ['Misas', RELIGIOUS_GENERAL_CATEGORY, 'Eventos'].includes(state.category)
+        ? state.category
+        : 'Misas';
+    document.getElementById('new-destination-category').value = category;
     document.getElementById('new-repertoire-type').value = scope;
     syncEditorScopeFields();
-    syncEditorLyricsMode();
 
     if (song) {
       document.getElementById('new-title').value = song.title;
@@ -945,15 +1323,97 @@
       if (scope === 'religioso') {
         setEditorSelectValue(
           document.getElementById('new-moment'),
-          MASS_PARTS.includes(song.moment) ? song.moment : RELIGIOUS_GENERAL_MOMENT
+          category === 'Misas' && MASS_PARTS.includes(song.moment) ? song.moment : RELIGIOUS_GENERAL_MOMENT
         );
       }
+      document.getElementById('new-artist').value = song.artist || '';
+      document.getElementById('new-capo').value = String(song.capo || 0);
+      document.getElementById('new-notes').value = song.notes || '';
       document.getElementById('new-chordpro').value = song.chordPro;
+      document.querySelector('.editor-advanced').open = Boolean(
+        song.artist || song.notes || song.capo || song.genre
+      );
+    } else if (category === 'Misas') {
+      setEditorSelectValue(document.getElementById('new-moment'), state.quickAddPart, 'religioso');
+    } else if (category === RELIGIOUS_GENERAL_CATEGORY) {
+      setEditorSelectValue(
+        document.getElementById('new-moment'),
+        RELIGIOUS_GENERAL_MOMENT,
+        'religioso'
+      );
     }
 
-    document.getElementById('chord-convert-status').textContent = '';
+    const draft = getEditorDraft(song ? song.id : null);
+    if (draft) {
+      restoreEditorDraft(draft);
+      setEditorDraftStatus('Borrador recuperado. Puedes continuar donde lo dejaste.', false);
+    } else if (!editorDraftReadError) {
+      setEditorDraftStatus('Los cambios se guardan automáticamente como borrador en este dispositivo.', false);
+    }
+    syncEditorLyricsMode();
+    renderQuickChordButtons();
     renderEditorPreview();
     document.getElementById('modal-editor').hidden = false;
+  }
+
+  function renderQuickChordButtons() {
+    const container = document.getElementById('quick-chord-buttons');
+    if (!container) return;
+    container.innerHTML = '';
+    const key = document.getElementById('new-key').value;
+    const rootMatch = key.match(/^([A-G](?:#|b)?)/);
+    const root = rootMatch ? rootMatch[1] : 'G';
+    const sharpIndex = NOTES_SHARP.indexOf(root);
+    const noteIndex = sharpIndex >= 0 ? sharpIndex : NOTES_FLAT.indexOf(root);
+    const sharpRoot = noteIndex >= 0 ? NOTES_SHARP[(noteIndex + 1) % 12] : root;
+    const flatRoot = noteIndex >= 0 ? NOTES_FLAT[(noteIndex + 11) % 12] : root;
+    const chords = Array.from(new Set([
+      root,
+      `${root}m`,
+      `${root}7`,
+      `${root}maj7`,
+      `${root}sus4`,
+      sharpRoot,
+      flatRoot
+    ]));
+
+    chords.forEach((chord) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'quick-chord-btn';
+      button.dataset.chord = chord;
+      button.textContent = chord;
+      button.addEventListener('click', () => insertQuickChord(chord));
+      container.appendChild(button);
+    });
+  }
+
+  function insertQuickChord(chord) {
+    const textarea = document.getElementById('new-chordpro');
+    const modeSelect = document.getElementById('lyrics-input-mode');
+    let start = textarea.selectionStart;
+
+    if (modeSelect.value === 'convert') {
+      const converted = convertChordLinesToChordPro(textarea.value);
+      if (converted.warnings.length) {
+        setChordConvertStatus(converted.warnings.join(' '), true);
+        textarea.focus();
+        return;
+      }
+      textarea.value = converted.text;
+      start = converted.convertedCount ? textarea.value.length : Math.min(start, textarea.value.length);
+      modeSelect.value = 'chordpro';
+      syncEditorLyricsMode();
+    }
+
+    const token = `[${chord}]`;
+    const before = textarea.value.slice(0, start);
+    const after = textarea.value.slice(textarea.selectionEnd);
+    textarea.value = before + token + after;
+    textarea.focus();
+    textarea.setSelectionRange(before.length + token.length, before.length + token.length);
+    renderEditorPreview();
+    scheduleEditorDraftSave();
   }
 
   function insertSectionTag(tag) {
@@ -971,6 +1431,7 @@
     textarea.focus();
     textarea.setSelectionRange(cursor, cursor);
     renderEditorPreview();
+    scheduleEditorDraftSave();
   }
 
   function removeSongFromSetlists(songId) {
@@ -1003,6 +1464,7 @@
     if (!song || !window.confirm(`¿Eliminar "${song.title}" del repertorio?`)) return;
 
     const deletedId = song.id;
+    clearEditorDraft(deletedId);
     songs = songs.filter((candidate) => candidate.id !== deletedId);
     removeSongFromSetlists(deletedId);
     if (state.currentSongId === deletedId) {
@@ -1050,7 +1512,7 @@
   }
 
   function updateSpeedUI() {
-    const speedVal = isScrolling ? SCROLL_STEPS[scrollStepIndex] : 0.0;
+    const speedVal = isScrolling ? SCROLL_STEPS[state.scrollStepIndex] : 0.0;
     const readout = document.getElementById('speed-readout');
     const icon = document.getElementById('scroll-icon');
     const label = document.getElementById('scroll-label');
@@ -1073,7 +1535,7 @@
     }
     if (lastFrameTime !== null) {
       const dt = Math.min(100, timestamp - lastFrameTime);
-      const pxPerSec = 28 * SCROLL_STEPS[scrollStepIndex];
+      const pxPerSec = 28 * SCROLL_STEPS[state.scrollStepIndex];
       scrollAccumulator += (pxPerSec * dt) / 1000;
       if (scrollAccumulator >= 1) {
         const wholePx = Math.floor(scrollAccumulator);
@@ -1098,8 +1560,8 @@
   }
 
   function startScrolling() {
-    if (SCROLL_STEPS[scrollStepIndex] === 0) {
-      scrollStepIndex = 2;
+    if (SCROLL_STEPS[state.scrollStepIndex] === 0) {
+      state.scrollStepIndex = 2;
     }
     isScrolling = true;
     lastFrameTime = null;
@@ -1138,6 +1600,13 @@
       btn.addEventListener('click', () => showView(btn.getAttribute('data-go-view')));
     });
 
+    document.getElementById('btn-return-repertoire').addEventListener('click', () => {
+      setActiveMobilePanel(stageReturnPanel);
+      renderCatalog();
+      renderSetlist();
+      showView('view-repertoire');
+    });
+
     document.getElementById('mode-solista').addEventListener('click', () => {
       state.mode = 'solista';
       applyModeUI();
@@ -1165,7 +1634,8 @@
           state.catalogScope = 'category';
           state.category = card.getAttribute('data-open-category');
         }
-        setActiveMobilePanel('setlist');
+        state.currentSetlistId = null;
+        setActiveMobilePanel(state.category === 'Eventos' ? 'catalog' : 'setlist');
         syncTabs();
         renderCatalog();
         renderSetlist();
@@ -1178,7 +1648,8 @@
       tab.addEventListener('click', () => {
         state.catalogScope = 'category';
         state.category = tab.getAttribute('data-category');
-        setActiveMobilePanel('setlist');
+        state.currentSetlistId = null;
+        setActiveMobilePanel(state.category === 'Eventos' ? 'catalog' : 'setlist');
         syncTabs();
         renderCatalog();
         renderSetlist();
@@ -1189,6 +1660,7 @@
     document.querySelectorAll('.mobile-panel-tab').forEach((tab) => {
       tab.addEventListener('click', () => {
         setActiveMobilePanel(tab.getAttribute('data-mobile-panel'));
+        renderCatalog();
       });
     });
 
@@ -1221,50 +1693,130 @@
       });
     }
 
-    const saveSetBtn = document.getElementById('btn-save-setlist');
-    if (saveSetBtn) {
-      saveSetBtn.addEventListener('click', () => {
-        const name = prompt('Nombre para guardar este setlist:', `${state.category} — Set`);
-        if (!name || !name.trim()) return;
-        savedSetlists.push({
-          id: 'set-' + Date.now(),
-          name: name.trim(),
-          category: state.category,
-          songIds: getActiveSetlistIds().slice()
-        });
-        saveState();
-      });
-    }
+    document.getElementById('btn-create-setlist').addEventListener('click', () => {
+      const defaultName = state.category === 'Misas' ? 'Misa nueva' : 'Set nuevo';
+      const name = prompt('Nombre del set list:', defaultName);
+      if (!name || !name.trim()) return;
 
-    const loadSetBtn = document.getElementById('btn-load-setlist');
-    if (loadSetBtn) {
-      loadSetBtn.addEventListener('click', () => {
-        if (!savedSetlists.length) {
-          alert('Aún no tienes setlists guardados.');
-          return;
-        }
-        const optionsText = savedSetlists.map((p, i) => `${i + 1}. ${p.name} (${p.category})`).join('\n');
-        const pick = prompt(`Escribe el número del setlist a cargar:\n${optionsText}`);
-        const idx = Number(pick) - 1;
-        if (!Number.isNaN(idx) && savedSetlists[idx]) {
-          const chosen = savedSetlists[idx];
-          const chosenCategory = chosen.category === 'Religioso'
-            ? RELIGIOUS_GENERAL_CATEGORY
-            : chosen.category;
-          state.category = chosenCategory;
-          state.setlistsByCategory[chosenCategory] = chosen.songIds.slice();
-          syncTabs();
-          renderCatalog();
-          renderSetlist();
-          saveState();
-        }
-      });
-    }
+      const id = `set-${state.category}-${Date.now()}`;
+      const setlist = { id, name: name.trim(), category: state.category, songIds: [], allowDuplicates: false };
+      savedSetlists.push(setlist);
+      state.currentSetlistId = id;
+      state.setlistsByCategory[state.category] = [];
+      setActiveMobilePanel('setlist');
+      renderSetlist();
+      renderCatalog();
+      saveState();
+    });
+
+    document.getElementById('btn-save-setlist').addEventListener('click', () => {
+      saveState();
+      renderSetlist();
+    });
+
+    document.getElementById('btn-load-setlist').addEventListener('click', () => {
+      state.currentSetlistId = null;
+      renderSetlist();
+      renderCatalog();
+      saveState();
+    });
+
+    document.getElementById('setlist-name-input').addEventListener('change', (e) => {
+      const currentSetlist = getCurrentSetlist();
+      if (!currentSetlist) return;
+      const name = e.target.value.trim();
+      if (!name) {
+        e.target.value = currentSetlist.name;
+        return;
+      }
+      currentSetlist.name = name;
+      e.target.value = name;
+      saveState();
+    });
+
+    document.getElementById('allow-setlist-duplicates').addEventListener('change', (e) => {
+      const currentSetlist = getCurrentSetlist();
+      if (!currentSetlist) return;
+      currentSetlist.allowDuplicates = e.target.checked;
+      renderCatalog();
+      saveState();
+    });
+
+    document.getElementById('btn-open-song-picker').addEventListener('click', openSongPicker);
+    document.getElementById('btn-close-song-picker').addEventListener('click', closeSongPicker);
+    document.getElementById('song-picker-scrim').addEventListener('click', closeSongPicker);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeSongPicker();
+    });
 
     document.addEventListener('click', (e) => {
+      if (!e.target.closest('.song-add-popover') && !e.target.closest('.add-song-btn')) {
+        document.querySelectorAll('.song-add-popover').forEach((popover) => popover.remove());
+      }
+
+      const openSavedSetlist = e.target.closest('[data-open-saved-setlist]');
+      if (openSavedSetlist) {
+        const selected = savedSetlists.find((setlist) => (
+          setlist.id === openSavedSetlist.getAttribute('data-open-saved-setlist')
+        ));
+        if (!selected) return;
+        state.category = selected.category;
+        state.catalogScope = 'category';
+        state.currentSetlistId = selected.id;
+        state.setlistsByCategory[selected.category] = selected.songIds.slice();
+        syncTabs();
+        renderCatalog();
+        renderSetlist();
+        setActiveMobilePanel('setlist');
+        saveState();
+        return;
+      }
+
+      const activeSetAddBtn = e.target.closest('.add-to-active-set-btn');
+      if (activeSetAddBtn) {
+        const song = songs.find((candidate) => candidate.id === activeSetAddBtn.getAttribute('data-id'));
+        const currentSetlist = getCurrentSetlist();
+        if (song && currentSetlist) addSongToSetlist(song, currentSetlist, false);
+        return;
+      }
+
+      const existingSetlistOption = e.target.closest('[data-add-song-to-setlist]');
+      if (existingSetlistOption) {
+        const setlist = savedSetlists.find((candidate) => (
+          candidate.id === existingSetlistOption.getAttribute('data-add-song-to-setlist')
+        ));
+        const song = songs.find((candidate) => candidate.id === existingSetlistOption.getAttribute('data-song-id'));
+        if (setlist && song) addSongToSetlist(song, setlist, true);
+        return;
+      }
+
+      const createSetWithSongBtn = e.target.closest('[data-create-setlist-with-song]');
+      if (createSetWithSongBtn) {
+        const song = songs.find((candidate) => candidate.id === createSetWithSongBtn.getAttribute('data-create-setlist-with-song'));
+        if (!song) return;
+        const name = prompt('Nombre del nuevo set list:', state.category === 'Misas' ? 'Misa nueva' : 'Set nuevo');
+        if (!name || !name.trim()) return;
+        const setlist = {
+          id: `set-${state.category}-${Date.now()}`,
+          name: name.trim(),
+          category: state.category,
+          songIds: [],
+          allowDuplicates: false
+        };
+        savedSetlists.push(setlist);
+        addSongToSetlist(song, setlist, true);
+        return;
+      }
+
       const editSongBtn = e.target.closest('.edit-song-btn');
       if (editSongBtn) {
         openSongEditor(editSongBtn.getAttribute('data-id'));
+        return;
+      }
+
+      const openCatalogSong = e.target.closest('.open-catalog-song');
+      if (openCatalogSong) {
+        openSongInStage(openCatalogSong.getAttribute('data-id'), catalogSongIds, activeMobilePanel);
         return;
       }
 
@@ -1284,6 +1836,7 @@
         state.quickAddPart = addForPartBtn.getAttribute('data-part');
         renderSetlist();
         saveState();
+        if (window.matchMedia('(max-width: 767px)').matches) openSongPicker();
         document.getElementById('search-input').focus();
         return;
       }
@@ -1291,56 +1844,18 @@
       const addBtn = e.target.closest('.add-song-btn');
       if (addBtn) {
         const song = songs.find((s) => s.id === addBtn.getAttribute('data-id'));
-        if (!song) return;
-
-        const scope = getSongScope(song);
-        const songCategory = song.category;
-        let targetCategory = state.category;
-        if (state.catalogScope !== 'category' || scope !== getCategoryScope(state.category)) {
-          if (songCategory === 'Misas' && scope === 'religioso') {
-            targetCategory = 'Misas';
-          } else if (isReligiousGeneralCategory(songCategory) && scope === 'religioso') {
-            targetCategory = RELIGIOUS_GENERAL_CATEGORY;
-          } else if (songCategory === 'Eventos' && scope === 'secular') {
-            targetCategory = 'Eventos';
-          } else {
-            targetCategory = scope === 'religioso' ? RELIGIOUS_GENERAL_CATEGORY : 'Eventos';
-          }
-        }
-        if (targetCategory === 'Eventos') {
-          const targetGenres = getEventCategories(
-            songs.filter((candidate) => getSongScope(candidate) === 'secular')
-          );
-          if (targetGenres.includes(state.quickAddPart)) {
-            song.genre = state.quickAddPart;
-          }
-          song.category = 'Eventos';
-          song.moment = '';
-        } else {
-          const targetParts = targetCategory === 'Misas' ? MASS_PARTS : [RELIGIOUS_GENERAL_MOMENT];
-          if (targetParts.includes(state.quickAddPart)) {
-            song.moment = state.quickAddPart;
-          } else if (!targetParts.includes(song.moment)) {
-            song.moment = targetParts[0];
-          }
-          song.category = targetCategory;
-        }
-        state.category = targetCategory;
-        syncTabs();
-        getActiveSetlistIds().push(song.id);
-        renderSetlist();
-        renderCatalog();
-        saveState();
+        if (song) showSongAddPopover(addBtn, song);
         return;
       }
 
       const removeBtn = e.target.closest('.remove-setlist-btn');
       if (removeBtn) {
         const list = getActiveSetlistIds();
-        const idx = list.indexOf(removeBtn.getAttribute('data-id'));
+        const idx = Number(removeBtn.getAttribute('data-index'));
         if (idx !== -1) {
           list.splice(idx, 1);
           renderSetlist();
+          renderCatalog();
           saveState();
         }
         return;
@@ -1349,7 +1864,7 @@
       const upBtn = e.target.closest('.move-up-btn');
       if (upBtn) {
         const list = getActiveSetlistIds();
-        const idx = list.indexOf(upBtn.getAttribute('data-id'));
+        const idx = Number(upBtn.getAttribute('data-index'));
         if (idx > 0) {
           [list[idx - 1], list[idx]] = [list[idx], list[idx - 1]];
           renderSetlist();
@@ -1361,7 +1876,7 @@
       const downBtn = e.target.closest('.move-down-btn');
       if (downBtn) {
         const list = getActiveSetlistIds();
-        const idx = list.indexOf(downBtn.getAttribute('data-id'));
+        const idx = Number(downBtn.getAttribute('data-index'));
         if (idx !== -1 && idx < list.length - 1) {
           [list[idx], list[idx + 1]] = [list[idx + 1], list[idx]];
           renderSetlist();
@@ -1372,11 +1887,7 @@
 
       const openSetlistSong = e.target.closest('.open-from-setlist');
       if (openSetlistSong) {
-        state.currentSongId = openSetlistSong.getAttribute('data-id');
-        state.semitoneOffset = 0;
-        renderStage();
-        saveState();
-        showView('view-stage');
+        openSongInStage(openSetlistSong.getAttribute('data-id'), getActiveSetlistIds(), 'setlist');
       }
     });
 
@@ -1406,11 +1917,7 @@
 
     document.getElementById('btn-start-stage').addEventListener('click', () => {
       const list = getActiveSetlistIds();
-      if (list.length) state.currentSongId = list[0];
-      state.semitoneOffset = 0;
-      renderStage();
-      saveState();
-      showView('view-stage');
+      if (list.length) openSongInStage(list[0], list, 'setlist');
     });
 
     document.getElementById('key-down').addEventListener('click', () => {
@@ -1446,22 +1953,27 @@
     const speedUpBtn = document.getElementById('speed-up');
     if (speedDownBtn) {
       speedDownBtn.addEventListener('click', () => {
-        scrollStepIndex = Math.max(0, scrollStepIndex - 1);
-        if (SCROLL_STEPS[scrollStepIndex] === 0) stopScrolling();
+        state.scrollStepIndex = Math.max(0, state.scrollStepIndex - 1);
+        if (SCROLL_STEPS[state.scrollStepIndex] === 0) stopScrolling();
         else if (!isScrolling) startScrolling();
         else updateSpeedUI();
       });
     }
     if (speedUpBtn) {
       speedUpBtn.addEventListener('click', () => {
-        scrollStepIndex = Math.min(SCROLL_STEPS.length - 1, scrollStepIndex + 1);
-        if (!isScrolling && SCROLL_STEPS[scrollStepIndex] > 0) startScrolling();
+        state.scrollStepIndex = Math.min(SCROLL_STEPS.length - 1, state.scrollStepIndex + 1);
+        if (!isScrolling && SCROLL_STEPS[state.scrollStepIndex] > 0) startScrolling();
         else updateSpeedUI();
       });
     }
 
     function stepSong(dir) {
-      const list = getActiveSetlistIds().length ? getActiveSetlistIds() : songs.map((s) => s.id);
+      const sourceList = Array.isArray(stageSongIds) && stageSongIds.length
+        ? stageSongIds
+        : getActiveSetlistIds().length
+          ? getActiveSetlistIds()
+          : songs.map((song) => song.id);
+      const list = sourceList.filter((id) => songs.some((song) => song.id === id));
       const pos = list.indexOf(state.currentSongId);
       const nextPos = pos === -1 ? 0 : (pos + dir + list.length) % list.length;
       state.currentSongId = list[nextPos];
@@ -1485,22 +1997,53 @@
     document.getElementById('btn-edit-stage-song').addEventListener('click', () => {
       openSongEditor(state.currentSongId);
     });
-    document.getElementById('new-repertoire-type').addEventListener('change', syncEditorScopeFields);
-    document.getElementById('new-chordpro').addEventListener('input', renderEditorPreview);
+    document.getElementById('new-destination-category').addEventListener('change', () => {
+      syncEditorScopeFields();
+      const destination = document.getElementById('new-destination-category').value;
+      if (destination === 'Misas') {
+        setEditorSelectValue(document.getElementById('new-moment'), state.quickAddPart, 'religioso');
+      } else if (destination === RELIGIOUS_GENERAL_CATEGORY) {
+        setEditorSelectValue(document.getElementById('new-moment'), RELIGIOUS_GENERAL_MOMENT, 'religioso');
+      }
+      renderQuickChordButtons();
+      scheduleEditorDraftSave();
+    });
+    document.getElementById('new-key').addEventListener('change', () => {
+      renderQuickChordButtons();
+      scheduleEditorDraftSave();
+    });
+    document.getElementById('new-chordpro').addEventListener('input', () => {
+      renderEditorPreview();
+      scheduleEditorDraftSave();
+    });
     document.getElementById('lyrics-input-mode').addEventListener('change', () => {
-      document.getElementById('chord-convert-status').textContent = '';
+      setChordConvertStatus('', false);
       syncEditorLyricsMode();
       renderEditorPreview();
+      scheduleEditorDraftSave();
+    });
+    ['new-title', 'new-genre', 'new-moment', 'new-artist', 'new-capo', 'new-notes'].forEach((id) => {
+      document.getElementById(id).addEventListener('input', scheduleEditorDraftSave);
+      document.getElementById(id).addEventListener('change', scheduleEditorDraftSave);
     });
     document.getElementById('btn-convert-chords').addEventListener('click', () => {
       const textarea = document.getElementById('new-chordpro');
       const converted = convertChordLinesToChordPro(textarea.value);
       textarea.value = converted.text;
-      document.getElementById('chord-convert-status').textContent = converted.convertedCount
-        ? `Se convirtieron ${converted.convertedCount} línea(s) de acordes.`
-        : 'No se detectaron líneas de acordes sobre la letra.';
+      setChordConvertStatus(
+        [
+          converted.convertedCount
+            ? `Se convirtieron ${converted.convertedCount} línea(s) de acordes.`
+            : 'No se detectaron líneas de acordes sobre la letra.',
+          ...converted.warnings
+        ].join(' '),
+        converted.warnings.length > 0
+      );
+      document.getElementById('lyrics-input-mode').value = 'chordpro';
+      syncEditorLyricsMode();
       renderEditorPreview();
       textarea.focus();
+      scheduleEditorDraftSave();
     });
     document.querySelectorAll('[data-section-tag]').forEach((button) => {
       button.addEventListener('click', () => insertSectionTag(button.getAttribute('data-section-tag')));
@@ -1508,9 +2051,13 @@
     document.getElementById('btn-delete-song').addEventListener('click', deleteEditingSong);
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        document.getElementById(btn.getAttribute('data-close-modal')).hidden = true;
         if (btn.getAttribute('data-close-modal') === 'modal-editor') {
+          window.clearTimeout(editorDraftTimer);
+          saveEditorDraft();
+          document.getElementById('modal-editor').hidden = true;
           editingSongId = null;
+        } else {
+          document.getElementById(btn.getAttribute('data-close-modal')).hidden = true;
         }
       });
     });
@@ -1543,16 +2090,40 @@
     document.getElementById('new-song-form').addEventListener('submit', (e) => {
       e.preventDefault();
       const title = document.getElementById('new-title').value.trim();
-      const repertoireType = document.getElementById('new-repertoire-type').value;
+      const category = document.getElementById('new-destination-category').value;
+      const repertoireType = category === 'Eventos' ? 'secular' : 'religioso';
       const genre = document.getElementById('new-genre').value;
       const baseKey = document.getElementById('new-key').value;
-      const moment = repertoireType === 'religioso'
+      const moment = category === 'Misas'
         ? document.getElementById('new-moment').value
-        : '';
-      const chordPro = getEditorChordProText().trim();
-      if (!title || !chordPro) return;
+        : category === RELIGIOUS_GENERAL_CATEGORY
+          ? RELIGIOUS_GENERAL_MOMENT
+          : '';
+      const mode = document.getElementById('lyrics-input-mode').value;
+      const conversion = mode === 'convert'
+        ? convertChordLinesToChordPro(document.getElementById('new-chordpro').value)
+        : { text: document.getElementById('new-chordpro').value, warnings: [] };
+      if (conversion.warnings.length) {
+        setChordConvertStatus(
+          `Revisa o corrige antes de guardar: ${conversion.warnings.join(' ')}`,
+          true
+        );
+        return;
+      }
+      const chordPro = conversion.text.trim();
+      if (!title || !chordPro) {
+        setChordConvertStatus(
+          !title ? 'Escribe el título de la canción.' : 'Agrega la letra o los acordes antes de guardar.',
+          true
+        );
+        return;
+      }
 
-      const category = getSongDestinationCategory(repertoireType, moment);
+      const wasEditing = Boolean(editingSongId);
+      const draftId = editingSongId || 'new';
+      const continueAfterSave = !wasEditing
+        && ((e.submitter && e.submitter.value === 'continue')
+          || document.activeElement.id === 'btn-save-another');
       const songData = {
         title,
         category,
@@ -1560,6 +2131,9 @@
         genre,
         moment,
         baseKey,
+        artist: document.getElementById('new-artist').value.trim(),
+        capo: Number(document.getElementById('new-capo').value) || 0,
+        notes: document.getElementById('new-notes').value.trim(),
         meta: '',
         chordPro
       };
@@ -1583,15 +2157,36 @@
         state.setlistsByCategory[category].unshift(id);
       }
 
+      window.clearTimeout(editorDraftTimer);
+      clearEditorDraft(draftId);
       editingSongId = null;
-      document.getElementById('modal-editor').hidden = true;
-      document.getElementById('new-song-form').reset();
+      const form = document.getElementById('new-song-form');
+      form.reset();
+      if (continueAfterSave) {
+        document.getElementById('new-destination-category').value = category;
+        syncEditorScopeFields();
+        setEditorSelectValue(document.getElementById('new-genre'), genre, repertoireType);
+        setEditorSelectValue(document.getElementById('new-key'), baseKey);
+        if (category === 'Misas') setEditorSelectValue(document.getElementById('new-moment'), moment);
+        if (category === RELIGIOUS_GENERAL_CATEGORY) {
+          setEditorSelectValue(document.getElementById('new-moment'), RELIGIOUS_GENERAL_MOMENT);
+        }
+        document.querySelector('.editor-advanced').open = false;
+        document.getElementById('modal-editor').hidden = false;
+        setEditorDraftStatus('Canción guardada. El formulario está listo para agregar otra.', false);
+      } else {
+        document.getElementById('modal-editor').hidden = true;
+      }
+      setChordConvertStatus('', false);
       syncEditorLyricsMode();
+      renderQuickChordButtons();
+      renderEditorPreview();
       updateLobbyCounts();
       renderCatalog();
       renderSetlist();
       renderStage();
       saveState();
+      if (continueAfterSave) document.getElementById('new-title').focus();
     });
   }
 
@@ -1603,12 +2198,36 @@
     });
   }
 
+  function openSongPicker() {
+    if (!getCurrentSetlist()) return;
+    document.getElementById('view-repertoire').classList.add('is-song-picker-open');
+    document.getElementById('song-picker-scrim').hidden = false;
+    document.body.classList.add('is-picker-open');
+    renderCatalog();
+    document.getElementById('search-input').focus();
+  }
+
+  function closeSongPicker() {
+    const repertoireView = document.getElementById('view-repertoire');
+    const scrim = document.getElementById('song-picker-scrim');
+    if (repertoireView) repertoireView.classList.remove('is-song-picker-open');
+    if (scrim) scrim.hidden = true;
+    document.body.classList.remove('is-picker-open');
+  }
+
   function setActiveMobilePanel(panel) {
     if (panel !== 'setlist' && panel !== 'catalog') return;
     activeMobilePanel = panel;
+    if (panel === 'catalog') closeSongPicker();
+    const addSongsButton = document.getElementById('btn-open-song-picker');
+    if (addSongsButton) {
+      addSongsButton.hidden = panel !== 'setlist' || !getCurrentSetlist();
+    }
 
     const grid = document.querySelector('.repertoire-grid');
     if (grid) grid.setAttribute('data-mobile-panel', activeMobilePanel);
+    const repertoireView = document.getElementById('view-repertoire');
+    if (repertoireView) repertoireView.setAttribute('data-repertoire-mode', activeMobilePanel);
 
     document.querySelectorAll('.mobile-panel-tab').forEach((tab) => {
       const active = tab.getAttribute('data-mobile-panel') === activeMobilePanel;
@@ -1618,6 +2237,11 @@
   }
 
   loadState();
+  if (!Number.isInteger(state.scrollStepIndex)
+    || state.scrollStepIndex < 0
+    || state.scrollStepIndex >= SCROLL_STEPS.length) {
+    state.scrollStepIndex = 2;
+  }
   if (state.category !== 'Misas' && state.category !== RELIGIOUS_GENERAL_CATEGORY && state.category !== 'Eventos') {
     state.category = 'Misas';
   }

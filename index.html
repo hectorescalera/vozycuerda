@@ -116,17 +116,6 @@
     </header>
 
     <div class="filter-bar">
-      <label class="search-box" for="search-input">
-        <span class="material-symbols-outlined search-icon" aria-hidden="true">search</span>
-        <input id="search-input" type="search" placeholder="Buscar por título, letra, tono o género...">
-      </label>
-
-      <label class="catalog-genre-filter" for="catalog-genre-filter">
-        <select id="catalog-genre-filter" aria-label="Filtrar por género">
-          <option value="">Todos los géneros</option>
-        </select>
-      </label>
-
       <div class="category-tabs" role="tablist" aria-label="Categorías de repertorio">
         <button type="button" role="tab" class="cat-tab is-active" data-category="Misas" aria-selected="true">Misas</button>
         <button type="button" role="tab" class="cat-tab" data-category="Religioso/Gral" aria-selected="false">Religioso/Gral</button>
@@ -135,11 +124,11 @@
     </div>
 
     <div class="mobile-panel-switch" role="tablist" aria-label="Secciones de repertorio">
-      <button type="button" class="mobile-panel-tab is-active" role="tab" data-mobile-panel="setlist" aria-controls="setlist-panel" aria-selected="true">Setlist</button>
-      <button type="button" class="mobile-panel-tab" role="tab" data-mobile-panel="catalog" aria-controls="catalog-panel" aria-selected="false">Cantos</button>
+      <button type="button" class="mobile-panel-tab" role="tab" data-mobile-panel="catalog" aria-controls="catalog-panel" aria-selected="false">Música</button>
+      <button type="button" class="mobile-panel-tab is-active" role="tab" data-mobile-panel="setlist" aria-controls="setlist-panel" aria-selected="true">Set list</button>
     </div>
 
-    <main class="repertoire-grid" data-mobile-panel="setlist">
+    <main class="repertoire-grid" data-mobile-panel="setlist" data-setlist-detail="false">
       <section id="catalog-panel" class="catalog-panel" aria-label="Catálogo General">
         <div class="panel-header">
           <div>
@@ -152,18 +141,33 @@
               <span class="material-symbols-outlined">sort</span>
             </button>
             <span id="sort-mode-label" class="muted-counter">Nombre</span>
+            <button id="btn-close-song-picker" type="button" class="tiny-icon-btn song-picker-close" aria-label="Cerrar buscador de canciones" title="Cerrar">
+              <span class="material-symbols-outlined">close</span>
+            </button>
           </div>
+        </div>
+        <div class="catalog-search-row">
+          <label class="search-box" for="search-input">
+            <span class="material-symbols-outlined search-icon" aria-hidden="true">search</span>
+            <input id="search-input" type="search" placeholder="Buscar por título o tono...">
+          </label>
+          <label class="catalog-genre-filter" for="catalog-genre-filter">
+            <select id="catalog-genre-filter" aria-label="Filtrar por género">
+              <option value="">Todos los géneros</option>
+            </select>
+          </label>
         </div>
         <div id="catalog-list" class="catalog-list"></div>
       </section>
 
-      <aside id="setlist-panel" class="setlist-panel" aria-label="Setlist Activo">
+      <aside id="setlist-panel" class="setlist-panel" aria-label="Set lists y detalle">
         <div class="setlist-body">
           <div class="panel-header has-divider">
             <div>
-              <h2 class="panel-title">Setlist Activo</h2>
+              <h2 id="setlist-panel-title" class="panel-title">Set lists</h2>
+              <input id="setlist-name-input" class="setlist-name-input" type="text" aria-label="Nombre del set list" hidden>
               <div class="setlist-meta-row">
-                <p id="setlist-subtitle" class="panel-subtitle">Misa · Entrada a Salida</p>
+                <p id="setlist-subtitle" class="panel-subtitle">Elige un set list para comenzar</p>
                 <button id="liturgy-season-btn" type="button" class="season-chip" title="Tiempo litúrgico según fecha (clic para alternar)">
                   <span class="material-symbols-outlined season-chip-icon" aria-hidden="true">auto_awesome</span>
                   <span id="liturgy-season-label">Adviento</span>
@@ -173,15 +177,22 @@
 
             <div class="panel-header-tools">
               <span id="setlist-count" class="gold-counter">0 cantos</span>
-              <button id="btn-save-setlist" type="button" class="tiny-icon-btn" title="Guardar setlist actual" aria-label="Guardar setlist actual">
+              <button id="btn-create-setlist" type="button" class="tiny-icon-btn" title="Crear set list" aria-label="Crear set list">
+                <span class="material-symbols-outlined">add</span>
+              </button>
+              <button id="btn-save-setlist" type="button" class="tiny-icon-btn" title="Guardar cambios del set list" aria-label="Guardar cambios del set list" hidden>
                 <span class="material-symbols-outlined">bookmark_add</span>
               </button>
-              <button id="btn-load-setlist" type="button" class="tiny-icon-btn" title="Cargar setlist guardado" aria-label="Cargar setlist guardado">
-                <span class="material-symbols-outlined">folder_open</span>
+              <button id="btn-load-setlist" type="button" class="tiny-icon-btn" title="Volver a set lists" aria-label="Volver a set lists" hidden>
+                <span class="material-symbols-outlined">arrow_back</span>
               </button>
             </div>
           </div>
 
+          <label id="setlist-duplicate-option" class="setlist-option" hidden>
+            <input id="allow-setlist-duplicates" type="checkbox">
+            <span>Permitir canciones repetidas</span>
+          </label>
           <div id="setlist-groups" class="setlist-groups"></div>
         </div>
 
@@ -191,6 +202,11 @@
         </button>
       </aside>
     </main>
+    <button id="song-picker-scrim" class="song-picker-scrim" type="button" aria-label="Cerrar buscador de canciones" hidden></button>
+    <button id="btn-open-song-picker" class="add-songs-fab" type="button" hidden>
+      <span class="material-symbols-outlined" aria-hidden="true">add</span>
+      <span>Agregar canciones al set list</span>
+    </button>
   </section>
 
   <!-- =========================================================
@@ -231,13 +247,14 @@
         <div>
           <h1 id="song-title" class="song-title">Sabor a Mí</h1>
           <p id="song-meta" class="song-meta">Bolero Acústico · 72 BPM</p>
+          <p id="song-notes" class="song-notes" hidden></p>
         </div>
         <div class="stage-song-actions">
           <button id="btn-edit-stage-song" type="button" class="pill-btn">
             <span class="material-symbols-outlined" aria-hidden="true">edit</span>
             <span>Editar</span>
           </button>
-          <span class="key-badge">Capo 0 · Tono <strong id="meta-key">G</strong></span>
+          <span class="key-badge">Capo <strong id="meta-capo">0</strong> · Tono <strong id="meta-key">G</strong></span>
         </div>
       </div>
 
@@ -266,9 +283,9 @@
           <span class="material-symbols-outlined" aria-hidden="true">skip_next</span>
         </button>
 
-        <button type="button" class="dock-btn is-gold" data-go-view="view-repertoire">
-          <span class="material-symbols-outlined" aria-hidden="true">queue_music</span>
-          <span>Setlist</span>
+        <button id="btn-return-repertoire" type="button" class="dock-btn is-gold" aria-label="Volver a Música">
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          <span id="stage-return-label">Volver a Música</span>
         </button>
       </div>
     </nav>
@@ -315,6 +332,7 @@
           <span class="material-symbols-outlined">close</span>
         </button>
       </div>
+      <p id="editor-draft-status" class="editor-draft-status" aria-live="polite"></p>
       <form id="new-song-form" class="editor-form">
         <div class="editor-split-grid">
           <div class="editor-input-pane">
@@ -324,26 +342,14 @@
                 <input id="new-title" type="text" required placeholder="Ej. Caminemos">
               </label>
               <label class="field">
-                <span>Tipo de repertorio</span>
-                <select id="new-repertoire-type">
-                  <option value="religioso">Religioso</option>
-                  <option value="secular">Secular (no religioso)</option>
+                <span>Categoría</span>
+                <select id="new-destination-category" required>
+                  <option value="Misas">Misas</option>
+                  <option value="Religioso/Gral">Religioso/Gral</option>
+                  <option value="Eventos">Eventos</option>
                 </select>
               </label>
-              <label class="field">
-                <span>Categoría / estilo</span>
-                <select id="new-genre">
-                  <option value="Litúrgico" data-scope="religioso">Litúrgico</option>
-                  <option value="Religioso / Sacro" data-scope="religioso">Religioso / Sacro</option>
-                  <option value="Otro religioso" data-scope="religioso">Otro religioso</option>
-                  <option value="Bolero" data-scope="secular">Bolero</option>
-                  <option value="Ranchera" data-scope="secular">Ranchera</option>
-                  <option value="Balada" data-scope="secular">Balada</option>
-                  <option value="Trova" data-scope="secular">Trova</option>
-                  <option value="Cumbia" data-scope="secular">Cumbia</option>
-                  <option value="Otro" data-scope="secular">Otro estilo secular</option>
-                </select>
-              </label>
+              <input id="new-repertoire-type" type="hidden" value="religioso">
             </div>
             <div class="form-row">
               <label class="field">
@@ -376,7 +382,7 @@
                 </select>
               </label>
               <label id="new-moment-field" class="field">
-                <span>Parte de Misa o categoría religiosa</span>
+                <span>Parte de Misa</span>
                 <select id="new-moment">
                   <optgroup label="Misa">
                     <option value="Entrada" data-scope="religioso">Entrada</option>
@@ -396,6 +402,37 @@
                 </select>
               </label>
             </div>
+            <details class="editor-advanced">
+              <summary>Detalles opcionales</summary>
+              <div class="editor-advanced-fields">
+                <label class="field">
+                  <span>Estilo / género</span>
+                  <select id="new-genre">
+                    <option value="Litúrgico" data-scope="religioso">Litúrgico</option>
+                    <option value="Religioso / Sacro" data-scope="religioso">Religioso / Sacro</option>
+                    <option value="Otro religioso" data-scope="religioso">Otro religioso</option>
+                    <option value="Bolero" data-scope="secular">Bolero</option>
+                    <option value="Ranchera" data-scope="secular">Ranchera</option>
+                    <option value="Balada" data-scope="secular">Balada</option>
+                    <option value="Trova" data-scope="secular">Trova</option>
+                    <option value="Cumbia" data-scope="secular">Cumbia</option>
+                    <option value="Otro" data-scope="secular">Otro estilo</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Artista (opcional)</span>
+                  <input id="new-artist" type="text" placeholder="Ej. nombre del artista">
+                </label>
+                <label class="field">
+                  <span>Cejilla (opcional)</span>
+                  <input id="new-capo" type="number" min="0" max="12" value="0">
+                </label>
+                <label class="field">
+                  <span>Notas (opcional)</span>
+                  <textarea id="new-notes" rows="2" placeholder="Ritmo, indicaciones o recordatorios"></textarea>
+                </label>
+              </div>
+            </details>
             <label class="field lyrics-format-field">
               <span>Formato de la letra</span>
               <select id="lyrics-input-mode">
@@ -407,7 +444,7 @@
             <div class="editor-toolbar">
               <button id="btn-convert-chords" type="button" class="tool-chip is-gold">
                 <span class="material-symbols-outlined" aria-hidden="true">auto_fix_high</span>
-                <span>Convertir ahora</span>
+                <span>Convertir / formatear</span>
               </button>
               <div class="section-tags" role="group" aria-label="Insertar sección">
                 <button type="button" class="tag-insert-btn" data-section-tag="INTRO">[INTRO]</button>
@@ -417,12 +454,14 @@
               </div>
               <span id="chord-convert-status" class="panel-subtitle" aria-live="polite"></span>
             </div>
+            <div id="quick-chord-buttons" class="quick-chord-buttons" role="group" aria-label="Insertar acorde rápido"></div>
             <label class="field">
               <span id="lyrics-textarea-label">Letra en ChordPro</span>
               <textarea id="new-chordpro" rows="10" required placeholder="[G]Caminemos juntos [Em]por la vida..."></textarea>
             </label>
             <div class="modal-actions editor-footer-btns">
-              <button id="btn-save-song" type="submit" class="primary-cta">Guardar en Repertorio</button>
+              <button id="btn-save-song" type="submit" name="save-action" value="close" class="primary-cta">Guardar canción</button>
+              <button id="btn-save-another" type="submit" name="save-action" value="continue" class="tool-chip is-gold">Guardar y agregar otra</button>
               <button id="btn-delete-song" type="button" class="danger-cta" hidden>
                 <span class="material-symbols-outlined" aria-hidden="true">delete</span>
                 <span>Eliminar canción</span>
