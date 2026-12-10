@@ -105,6 +105,10 @@
           <span class="material-symbols-outlined tool-icon" aria-hidden="true">tune</span>
           <span>Afinador</span>
         </button>
+        <button id="btn-open-recorder" type="button" class="tool-btn">
+          <span class="material-symbols-outlined tool-icon" aria-hidden="true">mic</span>
+          <span>Grabadora</span>
+        </button>
         <button id="btn-open-editor" type="button" class="tool-btn">
           <span class="material-symbols-outlined tool-icon" aria-hidden="true">post_add</span>
           <span>Nueva Canción</span>
@@ -382,12 +386,12 @@
   <div id="modal-tuner" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="tuner-title">
       <div class="modal-head">
-        <h2 id="tuner-title" class="panel-title">Afinador de Guitarra</h2>
+        <h2 id="tuner-title" class="panel-title">Afinador cromático</h2>
         <button type="button" class="close-modal" data-close-modal="modal-tuner" aria-label="Cerrar">
           <span class="material-symbols-outlined">close</span>
         </button>
       </div>
-      <p class="panel-subtitle">Toca una cuerda para tono de referencia o activa el micrófono.</p>
+      <p class="panel-subtitle">Detecta notas de A0 a C8 aprox., incluyendo el registro del violín. Las referencias son de guitarra estándar.</p>
       <div class="tuner-strings" id="tuner-strings">
         <button type="button" class="string-btn" data-freq="82.41" data-note="E2">6ª · E</button>
         <button type="button" class="string-btn" data-freq="110.00" data-note="A2">5ª · A</button>
@@ -397,12 +401,42 @@
         <button type="button" class="string-btn" data-freq="329.63" data-note="E4">1ª · E</button>
       </div>
       <div class="tuner-readout">
-        <span id="tuner-note" class="tuner-note">--</span>
-        <span id="tuner-status" class="panel-subtitle">Listo para escuchar o dar tono</span>
+        <span id="tuner-note" class="tuner-note" aria-live="polite">--</span>
+        <span id="tuner-status" class="panel-subtitle tuner-status" role="status">Listo para escuchar o dar tono</span>
       </div>
       <div class="modal-actions">
-        <button id="btn-mic-tuner" type="button" class="primary-cta">Activar Micrófono</button>
+        <button id="btn-mic-tuner" type="button" class="primary-cta" aria-pressed="false">Activar Micrófono</button>
       </div>
+    </div>
+  </div>
+
+  <div id="modal-recorder" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="recorder-title">
+      <div class="modal-head">
+        <h2 id="recorder-title" class="panel-title">Grabadora de ensayos</h2>
+        <button type="button" class="close-modal" data-close-modal="modal-recorder" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <p class="panel-subtitle recorder-description">El audio se procesa solo en este dispositivo y no se sube a la nube. Descárgalo para conservarlo.</p>
+      <div id="recorder-readout" class="recorder-readout">
+        <span class="recorder-indicator" aria-hidden="true"></span>
+        <span id="recording-timer" class="recording-timer">00:00</span>
+        <span id="recording-status" class="panel-subtitle" role="status" aria-live="polite">Listo para grabar.</span>
+      </div>
+      <div class="recorder-controls">
+        <button id="btn-record-audio" type="button" class="primary-cta">Iniciar grabación</button>
+        <button id="btn-stop-audio" type="button" class="sync-action-btn" disabled>Detener</button>
+      </div>
+      <audio id="audio-recording" class="audio-recording" controls hidden></audio>
+      <div id="recorder-save-panel" class="recorder-save-panel" hidden>
+        <label class="field" for="recording-name">
+          <span>Nombre del archivo (opcional, sin extensión)</span>
+          <input id="recording-name" type="text" maxlength="100" placeholder="Vacío = fecha y hora">
+        </label>
+        <button id="btn-save-recording" type="button" class="primary-cta">Guardar audio</button>
+      </div>
+      <p class="panel-subtitle recorder-note">No hay límite fijo de duración; depende de la memoria disponible. Mientras la app siga abierta puedes reproducirla o descargarla.</p>
     </div>
   </div>
 
