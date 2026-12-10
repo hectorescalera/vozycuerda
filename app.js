@@ -4,6 +4,8 @@
   const NOTES_FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
   const STORAGE_KEY = 'trio_legarbo_state_v2';
   const EDITOR_DRAFT_KEY = STORAGE_KEY + '_editor_drafts';
+  const VISITOR_NAME_KEY = 'trio_legarbo_visitor_name_v1';
+  const VISITOR_NAME_PROMPTED_KEY = VISITOR_NAME_KEY + '_prompted';
 
   const MASS_PARTS = [
     'Entrada',
@@ -30,6 +32,7 @@
   let hasSavedSetlists = false;
   let manualSeason = null;
   let editingSongId = null;
+  let visitorName = '';
   let catalogSongIds = [];
   let stageSongIds = null;
   let stageReturnPanel = 'setlist';
@@ -1713,6 +1716,69 @@
     } catch (_) {}
   }
 
+  function renderWelcomeName() {
+    const welcome = document.getElementById('lobby-welcome');
+    const label = document.getElementById('lobby-welcome-label');
+    if (!welcome || !label) return;
+    label.textContent = visitorName ? `Bienvenido, ${visitorName}` : 'Bienvenido';
+    welcome.setAttribute(
+      'aria-label',
+      visitorName ? `Bienvenido, ${visitorName}. Cambiar nombre` : 'Elegir nombre'
+    );
+    welcome.title = visitorName ? 'Toca para cambiar tu nombre' : 'Toca para elegir tu nombre';
+  }
+
+  function openWelcomeNameModal() {
+    const modal = document.getElementById('modal-welcome-name');
+    const input = document.getElementById('welcome-name-input');
+    input.value = visitorName;
+    modal.hidden = false;
+    window.setTimeout(() => input.focus(), 0);
+  }
+
+  function initializeWelcomeName() {
+    try {
+      visitorName = String(localStorage.getItem(VISITOR_NAME_KEY) || '').trim();
+      const alreadyPrompted = localStorage.getItem(VISITOR_NAME_PROMPTED_KEY) === 'true';
+      renderWelcomeName();
+      if (!visitorName && !alreadyPrompted) {
+        localStorage.setItem(VISITOR_NAME_PROMPTED_KEY, 'true');
+        openWelcomeNameModal();
+      }
+    } catch (error) {
+      renderWelcomeName();
+      window.OfflineSync.showMessage(
+        `No se pudo recordar el nombre en este navegador: ${error.message}`,
+        'error'
+      );
+      openWelcomeNameModal();
+    }
+  }
+
+  function saveWelcomeName(event) {
+    event.preventDefault();
+    const input = document.getElementById('welcome-name-input');
+    const name = input.value.trim().replace(/\s+/g, ' ');
+    if (!name) {
+      input.setCustomValidity('Escribe un nombre para continuar.');
+      input.reportValidity();
+      return;
+    }
+    input.setCustomValidity('');
+    try {
+      localStorage.setItem(VISITOR_NAME_KEY, name);
+    } catch (error) {
+      window.OfflineSync.showMessage(
+        `No se pudo guardar el nombre en este navegador: ${error.message}`,
+        'error'
+      );
+      return;
+    }
+    visitorName = name;
+    renderWelcomeName();
+    document.getElementById('modal-welcome-name').hidden = true;
+  }
+
   function bindEvents() {
     document.querySelectorAll('[data-go-view]').forEach((btn) => {
       btn.addEventListener('click', () => showView(btn.getAttribute('data-go-view')));
@@ -1735,6 +1801,15 @@
       state.mode = 'trio';
       applyModeUI();
       saveState();
+    });
+
+    document.getElementById('lobby-welcome').addEventListener('click', openWelcomeNameModal);
+    document.getElementById('welcome-name-form').addEventListener('submit', saveWelcomeName);
+    document.getElementById('welcome-name-input').addEventListener('input', (event) => {
+      event.target.setCustomValidity('');
+    });
+    document.getElementById('welcome-name-skip').addEventListener('click', () => {
+      document.getElementById('modal-welcome-name').hidden = true;
     });
 
     document.getElementById('stage-profile-btn').addEventListener('click', () => {
@@ -2380,6 +2455,7 @@
   renderSetlist();
   renderStage();
   bindEvents();
+  initializeWelcomeName();
   window.OfflineSync.start({
     getCollections: () => ({ songs, setlists: savedSetlists }),
     applyCollections: applySyncedCollections

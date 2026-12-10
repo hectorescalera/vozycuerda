@@ -14,6 +14,7 @@
   let messageTimer = null;
   let applyingRemote = false;
   let statusMessage = '';
+  let statusKind = 'normal';
   let controlsBound = false;
   let lastSyncAt = 0;
 
@@ -114,17 +115,47 @@
     ), 0);
   }
 
+  function idleSyncKind() {
+    if (!isConfigured() || !navigator.onLine) {
+      return pendingCount() ? 'pending' : 'offline';
+    }
+    return pendingCount() ? 'pending' : 'synced';
+  }
+
+  function updateSyncIndicator(kind, message) {
+    const indicators = {
+      synced: { icon: 'cloud_done', label: 'Sincronizado' },
+      pending: { icon: 'cloud_upload', label: 'Cambios pendientes de subir' },
+      uploading: { icon: 'cloud_upload', label: 'Subiendo cambios' },
+      downloading: { icon: 'cloud_download', label: 'Descargando cambios' },
+      working: { icon: 'cloud_sync', label: 'Sincronizando' },
+      offline: { icon: 'cloud_off', label: 'Sin conexión' },
+      error: { icon: 'cloud_alert', label: 'Error de sincronización' },
+      normal: { icon: 'cloud', label: 'Estado de sincronización' }
+    };
+    const indicator = indicators[kind] || indicators.normal;
+    document.querySelectorAll('[data-sync-settings-open]').forEach((button) => {
+      const icon = button.querySelector('[data-sync-icon]');
+      if (icon) icon.textContent = indicator.icon;
+      button.dataset.syncState = kind || 'normal';
+      button.setAttribute('aria-label', `${indicator.label}. Abrir sincronización`);
+      button.setAttribute('title', message || indicator.label);
+    });
+  }
+
   function setStatus(message, kind) {
+    const statusKindValue = kind || 'normal';
     document.querySelectorAll('[data-sync-status]').forEach((element) => {
       element.textContent = message;
-      element.dataset.kind = kind || 'normal';
+      element.dataset.kind = statusKindValue;
       element.setAttribute('title', message);
     });
+    updateSyncIndicator(statusKindValue, message);
   }
 
   function renderStatus() {
     if (statusMessage) {
-      setStatus(statusMessage, 'normal');
+      setStatus(statusMessage, statusKind);
       return;
     }
     const pending = pendingCount();
@@ -152,10 +183,22 @@
 
   function showMessage(message, kind) {
     statusMessage = message;
+    statusKind = kind || 'normal';
     if (messageTimer) window.clearTimeout(messageTimer);
-    setStatus(message, kind || 'normal');
+    setStatus(message, statusKind);
+    if (statusKind === 'normal' || statusKind === 'synced') {
+      updateSyncIndicator(idleSyncKind(), message);
+    }
+    const toast = document.getElementById('sync-toast');
+    if (toast) {
+      toast.textContent = message;
+      toast.dataset.kind = kind || 'normal';
+      toast.hidden = false;
+    }
     messageTimer = window.setTimeout(() => {
       statusMessage = '';
+      statusKind = 'normal';
+      if (toast) toast.hidden = true;
       renderStatus();
     }, 5000);
   }
@@ -448,7 +491,7 @@
 
     const local = hooks.getCollections();
     capture(local.songs, local.setlists);
-    setStatus('Sincronizando con Supabase…', 'working');
+    setStatus('Descargando cambios…', 'downloading');
     const [remoteSongs, remoteSetlists] = await Promise.all([
       fetchTable('songs'),
       fetchTable('setlists')
@@ -457,6 +500,9 @@
     mergeRemote('songs', remoteSongs);
     mergeRemote('setlists', remoteSetlists);
     const errors = [];
+    if (pendingCount() && session && session.user) {
+      setStatus('Subiendo cambios…', 'uploading');
+    }
     await pushPending('songs', remoteSongs, errors);
     await pushPending('setlists', remoteSetlists, errors);
     saveCache();
@@ -475,6 +521,7 @@
       return true;
     }
     statusMessage = '';
+    statusKind = 'normal';
     renderStatus();
     return true;
   }
@@ -495,7 +542,11 @@
     }
     syncTask = performSync()
       .catch((error) => {
-        setStatus(`No se pudo sincronizar: ${error.message}`, 'error');
+        const offline = !navigator.onLine;
+        setStatus(
+          offline ? 'Sin conexión · los cambios quedan guardados localmente' : `No se pudo sincronizar: ${error.message}`,
+          offline ? 'offline' : 'error'
+        );
         throw error;
       })
       .finally(() => {
@@ -583,6 +634,12 @@
     if (controlsBound) return;
     controlsBound = true;
     document.addEventListener('click', (event) => {
+      const settingsButton = event.target.closest('[data-sync-settings-open]');
+      if (settingsButton) {
+        const settingsModal = document.getElementById('modal-sync-settings');
+        if (settingsModal) settingsModal.hidden = false;
+        return;
+      }
       const syncButton = event.target.closest('[data-sync-now]');
       if (syncButton) {
         syncButton.disabled = true;
@@ -596,6 +653,8 @@
       if (session && session.user) {
         signOut().catch((error) => setStatus(`No se pudo cerrar sesión: ${error.message}`, 'error'));
       } else {
+        const settingsModal = document.getElementById('modal-sync-settings');
+        if (settingsModal) settingsModal.hidden = true;
         const modal = document.getElementById('modal-auth');
         if (modal) modal.hidden = false;
         const status = document.getElementById('auth-status');
@@ -639,7 +698,11 @@
       if (isConfigured() && navigator.onLine) await syncNow();
       else renderStatus();
     } catch (error) {
-      setStatus(`Sincronización pendiente: ${error.message}`, 'error');
+      const offline = !navigator.onLine;
+      setStatus(
+        offline ? 'Sin conexión · los cambios quedan guardados localmente' : `Sincronización pendiente: ${error.message}`,
+        offline ? 'offline' : 'error'
+      );
     }
     window.addEventListener('online', () => {
       syncNow().catch((error) => setStatus(`No se pudo sincronizar: ${error.message}`, 'error'));

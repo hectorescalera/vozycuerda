@@ -3,7 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Trío Le´Garbo — Atril y Repertorio</title>
+  <title>MusicApp</title>
+  <meta name="theme-color" content="#121212">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="MusicApp">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Baskervville:ital@0;1&family=Lato:wght@400;700&family=Spline+Sans+Mono:wght@600;700&display=swap" rel="stylesheet">
@@ -16,9 +23,17 @@
        VISTA 1: PANTALLA INICIAL (LOBBY / CAMERINO)
        ========================================================= -->
   <section id="view-lobby" class="view is-active lobby-screen" aria-label="Pantalla Inicial">
+    <button type="button" class="sync-settings-launcher" data-sync-settings-open
+      aria-label="Abrir sincronización y acceso del dueño" title="Sincronización">
+      <span class="material-symbols-outlined" data-sync-icon aria-hidden="true">cloud_sync</span>
+    </button>
     <header class="lobby-header">
       <h1 class="brand-title">Trío Le´Garbo</h1>
-      <p id="lobby-welcome" class="welcome-text">Bienvenido, Héctor</p>
+      <button id="lobby-welcome" type="button" class="welcome-text welcome-name-button"
+        aria-label="Cambiar nombre de usuario" title="Toca para cambiar tu nombre">
+        <span id="lobby-welcome-label">Bienvenido</span>
+        <span class="material-symbols-outlined welcome-edit-icon" aria-hidden="true">edit</span>
+      </button>
 
       <div class="mode-controls">
         <div class="mode-switch" role="group" aria-label="Modo de interpretación">
@@ -85,11 +100,6 @@
     </main>
 
     <footer class="lobby-footer">
-      <div class="sync-tools">
-        <span class="sync-status" data-sync-status role="status">Solo local</span>
-        <button type="button" class="sync-action-btn" data-sync-now>Sincronizar</button>
-        <button type="button" class="sync-action-btn" data-sync-auth>Acceso del dueño</button>
-      </div>
       <nav class="quick-tools" aria-label="Herramientas rápidas">
         <button id="btn-open-tuner" type="button" class="tool-btn">
           <span class="material-symbols-outlined tool-icon" aria-hidden="true">tune</span>
@@ -117,11 +127,6 @@
         <span class="mini-status" data-member="hector"><span class="status-dot" aria-hidden="true"></span><span>Héctor</span></span>
         <span class="mini-status" data-member="sandra" data-trio-only="true"><span class="status-dot" aria-hidden="true"></span><span>Sandra</span></span>
         <span class="mini-status" data-member="rodolfo" data-trio-only="true"><span class="status-dot" aria-hidden="true"></span><span>Rodolfo</span></span>
-      </div>
-      <div class="sync-tools">
-        <span class="sync-status" data-sync-status role="status">Solo local</span>
-        <button type="button" class="sync-action-btn" data-sync-now>Sincronizar</button>
-        <button type="button" class="sync-action-btn" data-sync-auth>Acceso del dueño</button>
       </div>
     </header>
 
@@ -241,12 +246,6 @@
         <span class="mini-status" data-member="rodolfo" data-trio-only="true"><span class="status-dot" aria-hidden="true"></span><span>Rodolfo</span></span>
       </div>
 
-      <div class="sync-tools">
-        <span class="sync-status" data-sync-status role="status">Solo local</span>
-        <button type="button" class="sync-action-btn" data-sync-now>Sincronizar</button>
-        <button type="button" class="sync-action-btn" data-sync-auth>Acceso del dueño</button>
-      </div>
-
       <div class="stage-quick-controls">
         <div class="segmented-pill" role="group" aria-label="Selector de tono">
           <button id="key-down" type="button" class="seg-btn" aria-label="Bajar medio tono">-</button>
@@ -313,6 +312,46 @@
       </div>
     </nav>
   </section>
+
+  <div id="modal-sync-settings" class="modal-backdrop" hidden>
+    <div class="modal-card sync-modal-card" role="dialog" aria-modal="true" aria-labelledby="sync-title">
+      <div class="modal-head">
+        <h2 id="sync-title" class="panel-title">Sincronización</h2>
+        <button type="button" class="close-modal" data-close-modal="modal-sync-settings" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <p class="panel-subtitle sync-modal-description">La lectura está disponible para todos. Solo el dueño puede publicar cambios.</p>
+      <p class="sync-status sync-modal-status" data-sync-status role="status">Solo local</p>
+      <div class="sync-modal-actions">
+        <button type="button" class="sync-action-btn" data-sync-now>Sincronizar</button>
+        <button type="button" class="sync-action-btn" data-sync-auth>Acceso del dueño</button>
+      </div>
+    </div>
+  </div>
+  <div id="sync-toast" class="sync-toast" role="status" aria-live="polite" hidden></div>
+
+  <div id="modal-welcome-name" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="welcome-name-title">
+      <div class="modal-head">
+        <h2 id="welcome-name-title" class="panel-title">¿Cómo te llamamos?</h2>
+        <button type="button" class="close-modal" data-close-modal="modal-welcome-name" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <p class="panel-subtitle">Tu nombre se guarda solo en este navegador; no necesitas crear una cuenta.</p>
+      <form id="welcome-name-form">
+        <label class="field" for="welcome-name-input">
+          <span>Tu nombre</span>
+          <input id="welcome-name-input" type="text" maxlength="40" autocomplete="nickname" required placeholder="Escribe tu nombre">
+        </label>
+        <div class="modal-actions welcome-name-actions">
+          <button id="welcome-name-skip" type="button" class="sync-action-btn">Ahora no</button>
+          <button type="submit" class="primary-cta">Guardar nombre</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <div id="modal-auth" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
@@ -530,5 +569,6 @@
   <script src="supabase-config.js"></script>
   <script src="offline-sync.js"></script>
   <script src="app.js"></script>
+  <script src="pwa.js"></script>
 </body>
 </html>
