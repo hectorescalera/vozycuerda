@@ -17,6 +17,7 @@
   let statusKind = 'normal';
   let controlsBound = false;
   let lastSyncAt = 0;
+  const MAGIC_LINK_COOLDOWN_KEY = 'trio_legarbo_magic_link_last_sent_v1';
 
   function emptyCache() {
     return { version: 1, songs: {}, setlists: {} };
@@ -586,6 +587,50 @@
       method: 'POST',
       body: { email, create_user: true }
     }, { useSession: false, allowRefresh: false });
+    try {
+      localStorage.setItem(MAGIC_LINK_COOLDOWN_KEY, String(Date.now()));
+    } catch (_) {
+      // The request still succeeds when local cooldown storage is unavailable.
+    }
+  }
+
+  async function signInWithPassword(email, password) {
+    if (!isConfigured()) throw new Error('Configura primero Supabase en supabase-config.js.');
+    if (!password || password.length < 6) {
+      throw new Error('Ingresa la contraseña de la cuenta del dueño.');
+    }
+    const result = await request('auth/v1/token?grant_type=password', {
+      method: 'POST',
+      body: { email, password }
+    }, { useSession: false, allowRefresh: false });
+    session = normalizeSession(result);
+    session.user = result.user || null;
+    persistSession();
+    const authModal = document.getElementById('modal-auth');
+    if (authModal) authModal.hidden = true;
+    showMessage(`Sesión iniciada${session.user && session.user.email ? `: ${session.user.email}` : ''}.`, 'synced');
+    syncNow().catch((error) => setStatus(`No se pudo sincronizar: ${error.message}`, 'error'));
+  }
+
+  function magicLinkCooldownMessage() {
+    let lastSentAt = 0;
+    try {
+      lastSentAt = Number(localStorage.getItem(MAGIC_LINK_COOLDOWN_KEY)) || 0;
+    } catch (_) {
+      return null;
+    }
+    const remainingSeconds = Math.ceil((lastSentAt + 60000 - Date.now()) / 1000);
+    return remainingSeconds > 0
+      ? `Ya se solicitó un enlace recientemente. Espera ${remainingSeconds} segundo(s) antes de intentar de nuevo.`
+      : null;
+  }
+
+  function authErrorMessage(error) {
+    const message = String(error && error.message ? error.message : error);
+    if (/rate limit|too many requests|email rate/i.test(message)) {
+      return 'Supabase rechazó el correo por límite de envío. Espera a que se restablezca el límite o configura un proveedor SMTP propio en Supabase.';
+    }
+    return message;
   }
 
   async function handleAuthCallback() {
@@ -664,18 +709,40 @@
 
     const form = document.getElementById('auth-form');
     if (form) {
+      const passwordButton = document.getElementById('auth-password-login');
+      passwordButton.addEventListener('click', async () => {
+        const email = document.getElementById('auth-email').value.trim();
+        const password = document.getElementById('auth-password').value;
+        const status = document.getElementById('auth-status');
+        passwordButton.disabled = true;
+        status.textContent = 'Iniciando sesión…';
+        try {
+          await signInWithPassword(email, password);
+          status.textContent = '';
+        } catch (error) {
+          status.textContent = `No se pudo iniciar sesión: ${authErrorMessage(error)}`;
+        } finally {
+          passwordButton.disabled = false;
+        }
+      });
+
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
         const email = document.getElementById('auth-email').value.trim();
         const status = document.getElementById('auth-status');
         const button = document.getElementById('auth-send-link');
+        const cooldownMessage = magicLinkCooldownMessage();
+        if (cooldownMessage) {
+          status.textContent = cooldownMessage;
+          return;
+        }
         button.disabled = true;
         status.textContent = 'Solicitando enlace…';
         try {
           await sendMagicLink(email);
           status.textContent = 'Revisa tu correo y abre el enlace desde este mismo navegador.';
         } catch (error) {
-          status.textContent = `No se pudo enviar el enlace: ${error.message}`;
+          status.textContent = `No se pudo enviar el enlace: ${authErrorMessage(error)}`;
         } finally {
           button.disabled = false;
         }

@@ -370,10 +370,15 @@
           <span>Correo electrónico</span>
           <input id="auth-email" type="email" autocomplete="email" required placeholder="tu@correo.com">
         </label>
+        <label class="field" for="auth-password">
+          <span>Contraseña (opcional)</span>
+          <input id="auth-password" type="password" autocomplete="current-password" minlength="6" placeholder="Usa una contraseña configurada en Supabase">
+        </label>
         <p id="auth-status" class="panel-subtitle" aria-live="polite">
-          Te enviaremos un enlace. Ábrelo en el mismo navegador donde usas MusicApp; la sesión se guardará y renovará automáticamente. Si alternas entre la web y la app instalada, cada contexto puede pedir el primer acceso.
+          Puedes iniciar sesión con contraseña o solicitar un enlace mágico. El enlace debe abrirse en el mismo navegador donde usas la app.
         </p>
         <div class="modal-actions">
+          <button id="auth-password-login" type="button" class="tool-chip is-gold">Iniciar con contraseña</button>
           <button id="auth-send-link" type="submit" class="primary-cta">Enviar enlace mágico</button>
         </div>
       </form>
