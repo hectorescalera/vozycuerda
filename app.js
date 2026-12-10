@@ -117,7 +117,11 @@
       moment,
       artist: song.artist || '',
       capo: Number.isFinite(Number(song.capo)) ? Number(song.capo) : 0,
-      notes: song.notes || ''
+      notes: song.notes || '',
+      lyricsInputMode: song.lyricsInputMode === 'convert' ? 'convert' : 'chordpro',
+      lyricsSource: typeof song.lyricsSource === 'string'
+        ? song.lyricsSource
+        : song.chordPro || ''
     });
   }
 
@@ -295,13 +299,17 @@
   }
 
   function transposeChord(chord, semitones) {
-    return chord.replace(/^([A-G][#b]?)(.*)$/, (_, root, suffix) => {
+    const transposePart = (part) => part.replace(/^([A-G][#b]?)(.*)$/, (_, root, suffix) => {
       const idx = noteIndex(root);
-      if (idx === -1) return chord;
+      if (idx === -1) return part;
       const nextIdx = (idx + semitones + 120) % 12;
-      const targetNote = chord.includes('b') && semitones === 0 ? NOTES_FLAT[nextIdx] : NOTES_SHARP[nextIdx];
+      const targetNote = root.includes('b') ? NOTES_FLAT[nextIdx] : NOTES_SHARP[nextIdx];
       return targetNote + suffix;
     });
+
+    const slashIndex = chord.indexOf('/');
+    if (slashIndex === -1) return transposePart(chord);
+    return `${transposePart(chord.slice(0, slashIndex))}/${transposePart(chord.slice(slashIndex + 1))}`;
   }
 
   function detectSeasonByDate() {
@@ -404,6 +412,15 @@
     const cleanToken = token.replace(/^[|,]+|[|,]+$/g, '');
     if (!cleanToken) return null;
 
+    const slashParts = cleanToken.split('/');
+    if (slashParts.length > 2) return null;
+    if (slashParts.length === 2) {
+      const chord = normalizeChordToken(slashParts[0]);
+      const bass = normalizeChordToken(slashParts[1]);
+      if (!chord || !bass || !/^[A-G](?:#|b)?$/.test(bass)) return null;
+      return `${chord}/${bass}`;
+    }
+
     const englishMatch = cleanToken.match(/^([A-G](?:#|b)?)(.*)$/i);
     if (englishMatch) {
       const root = englishMatch[1][0].toUpperCase() + englishMatch[1].slice(1);
@@ -455,11 +472,9 @@
 
   function looksLikeChordLine(line) {
     const tokens = line.trim().split(/\s+/).filter(Boolean);
-    return tokens.length > 0 && tokens.every((token) => {
-      if (/^[|,]+$/.test(token)) return true;
-      return /^[A-H](?:#|b)?(?:m|maj|sus|dim|aug|add)?\d*(?:[b#]\d+)?(?:sus[24]|add\d+)?$/i.test(token)
-        || /^(?:do|re|mi|fa|sol|la|si)(?:#|b)?(?:m|maj|sus|dim|aug|add)?\d*(?:[b#]\d+)?(?:sus[24]|add\d+)?$/i.test(token);
-    });
+    return tokens.length > 0 && tokens.every((token) => (
+      /^[|,]+$/.test(token) || normalizeChordToken(token) !== null
+    ));
   }
 
   function insertChordsAtPositions(lyricLine, chords) {
@@ -1375,7 +1390,7 @@
       capo: document.getElementById('new-capo').value,
       notes: document.getElementById('new-notes').value,
       inputMode: document.getElementById('lyrics-input-mode').value,
-      chordPro: document.getElementById('new-chordpro').value
+      lyricsSource: document.getElementById('new-chordpro').value
     };
     const drafts = readEditorDrafts();
     if (!drafts) return;
@@ -1414,7 +1429,7 @@
     document.getElementById('new-capo').value = draft.capo || '0';
     document.getElementById('new-notes').value = draft.notes || '';
     document.getElementById('lyrics-input-mode').value = draft.inputMode === 'convert' ? 'convert' : 'chordpro';
-    document.getElementById('new-chordpro').value = draft.chordPro || '';
+    document.getElementById('new-chordpro').value = draft.lyricsSource ?? draft.chordPro ?? '';
     const advanced = document.querySelector('.editor-advanced');
     advanced.open = Boolean(draft.artist || draft.notes || Number(draft.capo) > 0);
   }
@@ -1469,7 +1484,10 @@
       document.getElementById('new-artist').value = song.artist || '';
       document.getElementById('new-capo').value = String(song.capo || 0);
       document.getElementById('new-notes').value = song.notes || '';
-      document.getElementById('new-chordpro').value = song.chordPro;
+      document.getElementById('lyrics-input-mode').value = song.lyricsInputMode === 'convert'
+        ? 'convert'
+        : 'chordpro';
+      document.getElementById('new-chordpro').value = song.lyricsSource;
       document.querySelector('.editor-advanced').open = Boolean(
         song.artist || song.notes || song.capo || song.genre
       );
@@ -1534,16 +1552,41 @@
     let start = textarea.selectionStart;
 
     if (modeSelect.value === 'convert') {
-      const converted = convertChordLinesToChordPro(textarea.value);
-      if (converted.warnings.length) {
-        setChordConvertStatus(converted.warnings.join(' '), true);
-        textarea.focus();
-        return;
+      const value = textarea.value;
+      const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+      const nextLineBreak = value.indexOf('\n', start);
+      const lineEnd = nextLineBreak === -1 ? value.length : nextLineBreak;
+      const currentLine = value.slice(lineStart, lineEnd);
+
+      if (looksLikeChordLine(currentLine)) {
+        const token = `${chord} `;
+        textarea.value = value.slice(0, start) + token + value.slice(textarea.selectionEnd);
+        start += token.length;
+      } else {
+        const previousLineBreak = value.lastIndexOf('\n', lineStart - 2);
+        const previousLineStart = previousLineBreak + 1;
+        const previousLineEnd = lineStart - 1;
+        const previousLine = value.slice(previousLineStart, previousLineEnd);
+        if (!readChordLine(previousLine)) {
+          setChordConvertStatus('Coloca el cursor en una línea de letra con acordes arriba.', true);
+          textarea.focus();
+          return;
+        }
+
+        const position = Math.min(start - lineStart, previousLine.length);
+        const separator = position > 0 && !/\s$/.test(previousLine.slice(0, position)) ? ' ' : '';
+        const insertion = `${separator}${chord}`;
+        textarea.value = value.slice(0, previousLineStart + position)
+          + insertion
+          + value.slice(previousLineStart + position);
+        start += insertion.length;
       }
-      textarea.value = converted.text;
-      start = converted.convertedCount ? textarea.value.length : Math.min(start, textarea.value.length);
-      modeSelect.value = 'chordpro';
-      syncEditorLyricsMode();
+
+      textarea.focus();
+      textarea.setSelectionRange(start, start);
+      renderEditorPreview();
+      scheduleEditorDraftSave();
+      return;
     }
 
     const token = `[${chord}]`;
@@ -2770,9 +2813,10 @@
           ? RELIGIOUS_GENERAL_MOMENT
           : '';
       const mode = document.getElementById('lyrics-input-mode').value;
+      const lyricsSource = document.getElementById('new-chordpro').value;
       const conversion = mode === 'convert'
-        ? convertChordLinesToChordPro(document.getElementById('new-chordpro').value)
-        : { text: document.getElementById('new-chordpro').value, warnings: [] };
+        ? convertChordLinesToChordPro(lyricsSource)
+        : { text: lyricsSource, warnings: [] };
       if (conversion.warnings.length) {
         setChordConvertStatus(
           `Revisa o corrige antes de guardar: ${conversion.warnings.join(' ')}`,
@@ -2805,7 +2849,9 @@
         capo: Number(document.getElementById('new-capo').value) || 0,
         notes: document.getElementById('new-notes').value.trim(),
         meta: '',
-        chordPro
+        chordPro,
+        lyricsInputMode: mode,
+        lyricsSource
       };
 
       if (editingSongId) {

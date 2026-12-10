@@ -2,7 +2,7 @@
   "id": "./",
   "name": "MusicApp",
   "short_name": "MusicApp",
-  "description": "Atril y repertorio musical para Trío Le´Garbo.",
+  "description": "Atril y repertorio musical para Voz y Cuerdas.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
