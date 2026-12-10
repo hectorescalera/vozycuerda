@@ -32,6 +32,7 @@
   let hasSavedSetlists = false;
   let manualSeason = null;
   let editingSongId = null;
+  let editorReturnPanel = 'catalog';
   let visitorName = '';
   let catalogSongIds = [];
   let stageSongIds = null;
@@ -1430,11 +1431,12 @@
     if (option) select.value = value;
   }
 
-  function openSongEditor(songId) {
+  function openSongEditor(songId, returnPanel) {
     const form = document.getElementById('new-song-form');
     const song = songId ? songs.find((candidate) => candidate.id === songId) : null;
     if (songId && !song) return;
 
+    if (song) editorReturnPanel = returnPanel === 'setlist' ? 'setlist' : 'catalog';
     form.reset();
     editingSongId = song ? song.id : null;
     document.getElementById('editor-title').textContent = song
@@ -1602,22 +1604,26 @@
     if (!song || !window.confirm(`¿Eliminar "${song.title}" del repertorio?`)) return;
 
     const deletedId = song.id;
+    state.category = song.category;
     if (window.OfflineSync) window.OfflineSync.markDeleted('songs', deletedId);
     clearEditorDraft(deletedId);
     songs = songs.filter((candidate) => candidate.id !== deletedId);
     removeSongFromSetlists(deletedId);
     if (state.currentSongId === deletedId) {
-      state.currentSongId = songs.length ? songs[0].id : '';
+      const nextSong = songs.find((candidate) => candidate.category === state.category) || songs[0];
+      state.currentSongId = nextSong ? nextSong.id : '';
       state.semitoneOffset = 0;
     }
 
     editingSongId = null;
     document.getElementById('modal-editor').hidden = true;
+    setActiveMobilePanel(editorReturnPanel);
     updateLobbyCounts();
     renderCatalog();
     renderSetlist();
     renderStage();
     saveState();
+    showView('view-repertoire');
   }
 
   function applyModeUI() {
@@ -2458,7 +2464,7 @@
 
       const editSongBtn = e.target.closest('.edit-song-btn');
       if (editSongBtn) {
-        openSongEditor(editSongBtn.getAttribute('data-id'));
+        openSongEditor(editSongBtn.getAttribute('data-id'), 'catalog');
         return;
       }
 
@@ -2647,7 +2653,7 @@
       if (button) button.addEventListener('click', () => openSongEditor());
     });
     document.getElementById('btn-edit-stage-song').addEventListener('click', () => {
-      openSongEditor(state.currentSongId);
+      openSongEditor(state.currentSongId, stageReturnPanel);
     });
     document.getElementById('btn-share-song').addEventListener('click', () => {
       copyShareLink('song', state.currentSongId);
