@@ -118,10 +118,12 @@
       artist: song.artist || '',
       capo: Number.isFinite(Number(song.capo)) ? Number(song.capo) : 0,
       notes: song.notes || '',
-      lyricsInputMode: song.lyricsInputMode === 'chordpro' ? 'chordpro' : 'convert',
-      lyricsSource: typeof song.lyricsSource === 'string'
+      lyricsInputMode: 'convert',
+      lyricsSource: song.lyricsInputMode === 'convert' && typeof song.lyricsSource === 'string'
         ? song.lyricsSource
-        : convertChordProToChordLines(song.chordPro || '')
+        : convertChordProToChordLines(
+          typeof song.lyricsSource === 'string' ? song.lyricsSource : song.chordPro || ''
+        )
     });
   }
 
@@ -1452,8 +1454,12 @@
     document.getElementById('new-artist').value = draft.artist || '';
     document.getElementById('new-capo').value = draft.capo || '0';
     document.getElementById('new-notes').value = draft.notes || '';
-    document.getElementById('lyrics-input-mode').value = draft.inputMode === 'chordpro' ? 'chordpro' : 'convert';
-    document.getElementById('new-chordpro').value = draft.lyricsSource ?? draft.chordPro ?? '';
+    document.getElementById('lyrics-input-mode').value = 'convert';
+    document.getElementById('new-chordpro').value = draft.inputMode === 'convert' && typeof draft.lyricsSource === 'string'
+      ? draft.lyricsSource
+      : convertChordProToChordLines(
+        typeof draft.lyricsSource === 'string' ? draft.lyricsSource : draft.chordPro || ''
+      );
     const advanced = document.querySelector('.editor-advanced');
     advanced.open = Boolean(draft.artist || draft.notes || Number(draft.capo) > 0);
   }
