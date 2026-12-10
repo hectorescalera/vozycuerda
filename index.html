@@ -85,6 +85,11 @@
     </main>
 
     <footer class="lobby-footer">
+      <div class="sync-tools">
+        <span class="sync-status" data-sync-status role="status">Solo local</span>
+        <button type="button" class="sync-action-btn" data-sync-now>Sincronizar</button>
+        <button type="button" class="sync-action-btn" data-sync-auth>Acceso del dueño</button>
+      </div>
       <nav class="quick-tools" aria-label="Herramientas rápidas">
         <button id="btn-open-tuner" type="button" class="tool-btn">
           <span class="material-symbols-outlined tool-icon" aria-hidden="true">tune</span>
@@ -112,6 +117,11 @@
         <span class="mini-status" data-member="hector"><span class="status-dot" aria-hidden="true"></span><span>Héctor</span></span>
         <span class="mini-status" data-member="sandra" data-trio-only="true"><span class="status-dot" aria-hidden="true"></span><span>Sandra</span></span>
         <span class="mini-status" data-member="rodolfo" data-trio-only="true"><span class="status-dot" aria-hidden="true"></span><span>Rodolfo</span></span>
+      </div>
+      <div class="sync-tools">
+        <span class="sync-status" data-sync-status role="status">Solo local</span>
+        <button type="button" class="sync-action-btn" data-sync-now>Sincronizar</button>
+        <button type="button" class="sync-action-btn" data-sync-auth>Acceso del dueño</button>
       </div>
     </header>
 
@@ -183,6 +193,9 @@
               <button id="btn-save-setlist" type="button" class="tiny-icon-btn" title="Guardar cambios del set list" aria-label="Guardar cambios del set list" hidden>
                 <span class="material-symbols-outlined">bookmark_add</span>
               </button>
+              <button id="btn-share-setlist" type="button" class="tiny-icon-btn" title="Copiar enlace del set list" aria-label="Copiar enlace del set list" hidden>
+                <span class="material-symbols-outlined">link</span>
+              </button>
               <button id="btn-load-setlist" type="button" class="tiny-icon-btn" title="Volver a set lists" aria-label="Volver a set lists" hidden>
                 <span class="material-symbols-outlined">arrow_back</span>
               </button>
@@ -228,6 +241,12 @@
         <span class="mini-status" data-member="rodolfo" data-trio-only="true"><span class="status-dot" aria-hidden="true"></span><span>Rodolfo</span></span>
       </div>
 
+      <div class="sync-tools">
+        <span class="sync-status" data-sync-status role="status">Solo local</span>
+        <button type="button" class="sync-action-btn" data-sync-now>Sincronizar</button>
+        <button type="button" class="sync-action-btn" data-sync-auth>Acceso del dueño</button>
+      </div>
+
       <div class="stage-quick-controls">
         <div class="segmented-pill" role="group" aria-label="Selector de tono">
           <button id="key-down" type="button" class="seg-btn" aria-label="Bajar medio tono">-</button>
@@ -253,6 +272,10 @@
           <button id="btn-edit-stage-song" type="button" class="pill-btn">
             <span class="material-symbols-outlined" aria-hidden="true">edit</span>
             <span>Editar</span>
+          </button>
+          <button id="btn-share-song" type="button" class="pill-btn" aria-label="Copiar enlace de la canción" title="Copiar enlace">
+            <span class="material-symbols-outlined" aria-hidden="true">link</span>
+            <span>Compartir</span>
           </button>
           <span class="key-badge">Capo <strong id="meta-capo">0</strong> · Tono <strong id="meta-key">G</strong></span>
         </div>
@@ -290,6 +313,29 @@
       </div>
     </nav>
   </section>
+
+  <div id="modal-auth" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <div class="modal-head">
+        <h2 id="auth-title" class="panel-title">Acceso del dueño</h2>
+        <button type="button" class="close-modal" data-close-modal="modal-auth" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <form id="auth-form">
+        <label class="field" for="auth-email">
+          <span>Correo electrónico</span>
+          <input id="auth-email" type="email" autocomplete="email" required placeholder="tu@correo.com">
+        </label>
+        <p id="auth-status" class="panel-subtitle" aria-live="polite">
+          Te enviaremos un enlace de acceso. Los demás pueden leer el repertorio, pero solo el dueño puede publicar cambios.
+        </p>
+        <div class="modal-actions">
+          <button id="auth-send-link" type="submit" class="primary-cta">Enviar enlace mágico</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- =========================================================
        MODAL: AFINADOR RÁPIDO
@@ -480,7 +526,9 @@
     </div>
   </div>
 
-  <script src="songs.js"></script>
+  <script src="Songs.js"></script>
+  <script src="supabase-config.js"></script>
+  <script src="offline-sync.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

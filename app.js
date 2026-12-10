@@ -177,7 +177,23 @@
         savedSetlists = presets;
         hasSavedSetlists = true;
       }
-    } catch (_) {}
+    } catch (error) {
+      if (window.OfflineSync) window.OfflineSync.reportLocalReadFailure(error);
+    }
+    if (window.OfflineSync) {
+      const cached = window.OfflineSync.getCachedCollections();
+      const deletedSongs = new Set(cached.deleted.songs);
+      const deletedSetlists = new Set(cached.deleted.setlists);
+      const cachedSongIds = new Set(cached.songs.map((song) => song.id));
+      const cachedSetlistIds = new Set(cached.setlists.map((setlist) => setlist.id));
+      songs = cached.songs.concat(songs.filter((song) => (
+        !deletedSongs.has(song.id) && !cachedSongIds.has(song.id)
+      )));
+      savedSetlists = cached.setlists.concat(savedSetlists.filter((setlist) => (
+        !deletedSetlists.has(setlist.id) && !cachedSetlistIds.has(setlist.id)
+      )));
+      if (cached.setlists.length) hasSavedSetlists = true;
+    }
     if (state.setlistsByCategory && Array.isArray(state.setlistsByCategory.Religioso)) {
       const currentList = state.setlistsByCategory[RELIGIOUS_GENERAL_CATEGORY];
       const legacyList = state.setlistsByCategory.Religioso;
@@ -223,7 +239,10 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       localStorage.setItem(STORAGE_KEY + '_songs', JSON.stringify(songs));
       localStorage.setItem(STORAGE_KEY + '_presets', JSON.stringify(savedSetlists));
-    } catch (_) {}
+    } catch (error) {
+      if (window.OfflineSync) window.OfflineSync.reportLocalFailure(error);
+    }
+    if (window.OfflineSync) window.OfflineSync.capture(songs, savedSetlists);
   }
 
   function getActiveSetlistIds() {
@@ -245,6 +264,7 @@
     const target = document.getElementById(viewId);
     if (target) target.classList.add('is-active');
     window.scrollTo(0, 0);
+    if (window.OfflineSync) window.OfflineSync.refreshIfStale();
   }
 
   function noteIndex(note) {
@@ -883,6 +903,100 @@
     showView('view-stage');
   }
 
+  function copyShareLink(type, id) {
+    const isLocalHost = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+    if (location.protocol !== 'https:' && !isLocalHost) {
+      window.OfflineSync.showMessage('Los enlaces compartidos requieren publicar la app en HTTPS o localhost.', 'error');
+      return;
+    }
+    const url = new URL(location.href);
+    url.searchParams.delete('song');
+    url.searchParams.delete('setlist');
+    url.searchParams.set(type, id);
+    url.hash = '';
+    const link = url.toString();
+    if (!navigator.clipboard || !navigator.clipboard.writeText) {
+      window.prompt('Copia este enlace:', link);
+      return;
+    }
+    navigator.clipboard.writeText(link)
+      .then(() => window.OfflineSync.showMessage('Enlace copiado. Sincroniza los cambios para que otros puedan abrirlo.', 'synced'))
+      .catch((error) => {
+        window.prompt(`No se pudo copiar automáticamente (${error.message}). Copia este enlace:`, link);
+      });
+  }
+
+  function openSharedRoute(route) {
+    if (route.type === 'song') {
+      const song = songs.find((candidate) => candidate.id === route.id);
+      if (!song) return false;
+      openSongInStage(song.id, songs.map((candidate) => candidate.id), 'catalog');
+      return true;
+    }
+
+    const setlist = savedSetlists.find((candidate) => candidate.id === route.id);
+    if (!setlist) return false;
+    state.category = setlist.category;
+    state.catalogScope = 'category';
+    state.currentSetlistId = setlist.id;
+    state.setlistsByCategory[setlist.category] = Array.isArray(setlist.songIds)
+      ? setlist.songIds.slice()
+      : [];
+    setActiveMobilePanel('setlist');
+    syncTabs();
+    renderCatalog();
+    renderSetlist();
+    saveState();
+    showView('view-repertoire');
+    return true;
+  }
+
+  function openSharedUrl() {
+    const params = new URLSearchParams(location.search);
+    const songId = params.get('song');
+    const setlistId = params.get('setlist');
+    const route = songId
+      ? { type: 'song', id: songId }
+      : setlistId
+        ? { type: 'setlist', id: setlistId }
+        : null;
+    if (!route || openSharedRoute(route)) return;
+
+    window.OfflineSync.loadSharedRecord(route.type === 'song' ? 'songs' : 'setlists', route.id)
+      .then(() => {
+        if (!openSharedRoute(route)) {
+          window.OfflineSync.showMessage('El enlace no corresponde a una canción o set list disponible.', 'error');
+        }
+      })
+      .catch((error) => {
+        window.OfflineSync.showMessage(`No se pudo abrir el enlace compartido: ${error.message}`, 'error');
+      });
+  }
+
+  function applySyncedCollections(collections) {
+    songs = collections.songs.map(normalizeSong);
+    savedSetlists = collections.setlists.filter((setlist) => setlist && setlist.id);
+    sanitizeSetlistsByScope();
+
+    const activeSetlist = savedSetlists.find((setlist) => (
+      setlist.id === state.currentSetlistId && setlist.category === state.category
+    ));
+    if (activeSetlist) {
+      state.setlistsByCategory[activeSetlist.category] = Array.isArray(activeSetlist.songIds)
+        ? activeSetlist.songIds.slice()
+        : [];
+    } else if (state.currentSetlistId) {
+      state.currentSetlistId = null;
+    }
+
+    syncTabs();
+    updateLobbyCounts();
+    renderCatalog();
+    renderSetlist();
+    renderStage();
+    saveState();
+  }
+
   function createSetlistRow(song, choices, choiceType, order) {
     const row = document.createElement('div');
     row.className = 'setlist-item';
@@ -932,6 +1046,7 @@
     const countEl = document.getElementById('setlist-count');
     const saveBtn = document.getElementById('btn-save-setlist');
     const backBtn = document.getElementById('btn-load-setlist');
+    const shareBtn = document.getElementById('btn-share-setlist');
     const seasonBtn = document.getElementById('liturgy-season-btn');
     const startBtn = document.getElementById('btn-start-stage');
     const grid = document.querySelector('.repertoire-grid');
@@ -952,6 +1067,7 @@
     countEl.textContent = `${savedSetlists.filter((setlist) => setlist.category === state.category).length} set lists`;
     saveBtn.hidden = true;
     backBtn.hidden = true;
+    shareBtn.hidden = true;
     seasonBtn.style.display = 'none';
     startBtn.hidden = true;
 
@@ -1015,6 +1131,7 @@
     document.getElementById('btn-open-song-picker').hidden = activeMobilePanel !== 'setlist';
     document.getElementById('btn-create-setlist').hidden = true;
     document.getElementById('btn-save-setlist').hidden = false;
+    document.getElementById('btn-share-setlist').hidden = false;
     document.getElementById('btn-load-setlist').hidden = false;
     document.getElementById('btn-start-stage').hidden = false;
 
@@ -1464,6 +1581,7 @@
     if (!song || !window.confirm(`¿Eliminar "${song.title}" del repertorio?`)) return;
 
     const deletedId = song.id;
+    if (window.OfflineSync) window.OfflineSync.markDeleted('songs', deletedId);
     clearEditorDraft(deletedId);
     songs = songs.filter((candidate) => candidate.id !== deletedId);
     removeSongFromSetlists(deletedId);
@@ -1654,6 +1772,7 @@
         renderCatalog();
         renderSetlist();
         saveState();
+        if (window.OfflineSync) window.OfflineSync.refreshIfStale();
       });
     });
 
@@ -1997,6 +2116,13 @@
     document.getElementById('btn-edit-stage-song').addEventListener('click', () => {
       openSongEditor(state.currentSongId);
     });
+    document.getElementById('btn-share-song').addEventListener('click', () => {
+      copyShareLink('song', state.currentSongId);
+    });
+    document.getElementById('btn-share-setlist').addEventListener('click', () => {
+      const currentSetlist = getCurrentSetlist();
+      if (currentSetlist) copyShareLink('setlist', currentSetlist.id);
+    });
     document.getElementById('new-destination-category').addEventListener('change', () => {
       syncEditorScopeFields();
       const destination = document.getElementById('new-destination-category').value;
@@ -2254,4 +2380,11 @@
   renderSetlist();
   renderStage();
   bindEvents();
+  window.OfflineSync.start({
+    getCollections: () => ({ songs, setlists: savedSetlists }),
+    applyCollections: applySyncedCollections
+  }).catch((error) => {
+    window.OfflineSync.showMessage(`No se pudo iniciar la sincronización: ${error.message}`, 'error');
+  });
+  openSharedUrl();
 })();
