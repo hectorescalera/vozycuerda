@@ -121,7 +121,8 @@
     if (!isConfigured() || !navigator.onLine) {
       return pendingCount() ? 'pending' : 'offline';
     }
-    return pendingCount() ? 'pending' : 'synced';
+    if (pendingCount()) return 'pending';
+    return session && session.user ? 'synced' : 'readonly';
   }
 
   function updateSyncIndicator(kind, message) {
@@ -133,6 +134,7 @@
       working: { icon: 'cloud_sync', label: 'Sincronizando' },
       offline: { icon: 'cloud_off', label: 'Sin conexión' },
       error: { icon: 'cloud_alert', label: 'Error de sincronización' },
+      readonly: { icon: 'cloud', label: 'En línea · solo lectura; inicia sesión para publicar' },
       normal: { icon: 'cloud', label: 'Estado de sincronización' }
     };
     const indicator = indicators[kind] || indicators.normal;
@@ -179,7 +181,7 @@
     } else if (session && session.user) {
       setStatus(`Sincronizado · ${session.user.email || 'dueño'}`, 'synced');
     } else {
-      setStatus('En línea · lectura pública', 'synced');
+      setStatus('En línea · lectura pública', 'readonly');
     }
   }
 
@@ -301,6 +303,15 @@
       renderStatus();
       scheduleSync();
     }
+  }
+
+  function discardLocalRecord(table, id) {
+    if (!TABLES.includes(table)) throw new Error(`Tipo de registro inválido: ${table}`);
+    const key = String(id);
+    if (!Object.prototype.hasOwnProperty.call(cache[table], key)) return;
+    delete cache[table][key];
+    saveCache();
+    renderStatus();
   }
 
   function normalizeSession(payload) {
@@ -493,8 +504,11 @@
       }
       if (!session || !session.user) continue;
       if (record.owner_id && record.owner_id !== session.user.id) {
-        errors.push(`${record.data.title || record.data.name || record.id}: solo su dueño puede publicar este cambio.`);
-        continue;
+        if (remote) {
+          errors.push(`${record.data.title || record.data.name || record.id}: el registro en Supabase pertenece a otra cuenta.`);
+          continue;
+        }
+        record.owner_id = session.user.id;
       }
       const ownerId = record.owner_id || session.user.id;
       try {
@@ -629,7 +643,7 @@
     const query = new URLSearchParams({ redirect_to: redirect.toString() });
     await request(`auth/v1/otp?${query.toString()}`, {
       method: 'POST',
-      body: { email, create_user: true }
+      body: { email, create_user: false }
     }, { useSession: false, allowRefresh: false });
     try {
       localStorage.setItem(MAGIC_LINK_COOLDOWN_KEY, String(Date.now()));
@@ -689,7 +703,7 @@
       return 'Supabase rechazó el correo por límite de envío. Espera a que se restablezca el límite o configura un proveedor SMTP propio en Supabase.';
     }
     if (/invalid login credentials|invalid email or password/i.test(message)) {
-      return 'El correo o la contraseña no coinciden. Si esta cuenta se creó con enlace mágico, establece primero una contraseña para ella en Supabase.';
+      return 'El correo o la contraseña no coinciden. Para el primer acceso o si olvidaste la contraseña, usa el enlace de acceso una vez en este navegador y luego ve a Sincronización > Cambiar contraseña.';
     }
     if (isInvalidRefreshToken(error)) {
       return 'La sesión guardada en este dispositivo venció. Inicia sesión una vez más; el correo ya queda recordado.';
@@ -919,6 +933,7 @@
     start,
     capture,
     markDeleted,
+    discardLocalRecord,
     syncNow,
     refreshIfStale,
     loadSharedRecord,

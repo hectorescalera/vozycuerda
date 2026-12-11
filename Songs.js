@@ -99,34 +99,6 @@ Estoy dispuesto a lo que quieras,
 no importa lo que sea, tú llámame a servir.`
   },
   {
-    id: 'sabor-a-mi',
-    title: 'Sabor a Mí',
-    category: 'Eventos',
-    repertoireType: 'secular',
-    genre: 'Bolero',
-    moment: '',
-    baseKey: 'G',
-    meta: 'Bolero Clásico · 72 BPM',
-    chordPro: `[G]Tanto tiem[Em]po disfru[Am7]tamos de este a[D7]mor,\nnuestras [Bm]almas se acer[E7]caron tanto a[Am7]sí, [D7]\nque yo [Am7]guardo tu sa[D7]bor,\npero [Bm]tú [E7]llevas tam[Am7]bién [D7]sabor a [G]mí.\n\n[Dm7]No pre[G7]tendo ser tu due[C]ño,\nno soy [Am7]nada, yo no [D7]tengo vani[G]dad.`,
-    artist: '',
-    capo: 0,
-    notes: '',
-    lyricsInputMode: 'convert',
-    lyricsSource: `G         Em       Am7            D7
-Tanto tiempo disfrutamos de este amor,
-         Bm           E7           Am7 D7
-nuestras almas se acercaron tanto así,\x20
-       Am7         D7
-que yo guardo tu sabor,
-     Bm E7        Am7  D7      G
-pero tú llevas también sabor a mí.
-
-Dm7   G7              C
-No pretendo ser tu dueño,
-       Am7         D7        G
-no soy nada, yo no tengo vanidad.`
-  },
-  {
     id: 'contigo-aprendi',
     title: 'Contigo Aprendí',
     category: 'Eventos',

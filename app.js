@@ -7,6 +7,7 @@
   const EDITOR_DRAFT_KEY = STORAGE_KEY + '_editor_drafts';
   const VISITOR_NAME_KEY = 'trio_legarbo_visitor_name_v1';
   const VISITOR_NAME_PROMPTED_KEY = VISITOR_NAME_KEY + '_prompted';
+  const RETIRED_SONG_IDS = new Set(['sabor-a-mi']);
 
   const MASS_PARTS = [
     'Entrada',
@@ -48,7 +49,7 @@
     sortBy: 'name',
     search: '',
     genreFilter: '',
-    currentSongId: 'sabor-a-mi',
+    currentSongId: 'vienen-con-alegria',
     semitoneOffset: 0,
     lyricSize: 28,
     scrollStepIndex: 2,
@@ -58,7 +59,7 @@
     setlistsByCategory: {
       'Misas': ['vienen-con-alegria', 'vino-y-pan', 'pescador-de-hombres', 'alma-misionera'],
       [RELIGIOUS_GENERAL_CATEGORY]: [],
-      'Eventos': ['sabor-a-mi', 'contigo-aprendi']
+      'Eventos': ['contigo-aprendi']
     }
   };
   let activeMobilePanel = 'setlist';
@@ -239,6 +240,7 @@
     ));
     songs = songs.map(normalizeSong);
     sanitizeSetlistsByScope();
+    removeRetiredSongs();
 
     if (!hasSavedSetlists) {
       [
@@ -258,6 +260,45 @@
     importPendingBackup();
   }
 
+  function removeRetiredSongs() {
+    let changed = false;
+    const remainingSongs = songs.filter((song) => !RETIRED_SONG_IDS.has(song.id));
+    if (remainingSongs.length !== songs.length) {
+      songs = remainingSongs;
+      changed = true;
+    }
+
+    Object.keys(state.setlistsByCategory || {}).forEach((category) => {
+      const ids = state.setlistsByCategory[category];
+      if (!Array.isArray(ids)) return;
+      const remainingIds = ids.filter((id) => !RETIRED_SONG_IDS.has(id));
+      if (remainingIds.length !== ids.length) {
+        state.setlistsByCategory[category] = remainingIds;
+        changed = true;
+      }
+    });
+
+    savedSetlists = savedSetlists.map((setlist) => {
+      if (!Array.isArray(setlist.songIds)) return setlist;
+      const songIds = setlist.songIds.filter((id) => !RETIRED_SONG_IDS.has(id));
+      if (songIds.length === setlist.songIds.length) return setlist;
+      changed = true;
+      return Object.assign({}, setlist, { songIds });
+    });
+
+    RETIRED_SONG_IDS.forEach((id) => {
+      if (window.OfflineSync) window.OfflineSync.discardLocalRecord('songs', id);
+    });
+
+    if (!songs.some((song) => song.id === state.currentSongId)) {
+      const fallbackSong = songs.find((song) => song.category === state.category) || songs[0] || null;
+      state.currentSongId = fallbackSong ? fallbackSong.id : null;
+      if (fallbackSong) state.category = fallbackSong.category;
+      changed = true;
+    }
+    if (changed) saveState();
+  }
+
   function importPendingBackup() {
     let alreadyImported;
     try {
@@ -274,7 +315,6 @@
         'vino-y-pan',
         'pescador-de-hombres',
         'alma-misionera',
-        'sabor-a-mi',
         'contigo-aprendi'
       ].includes(song.id));
     if (!backupSongs.length) return;
