@@ -292,8 +292,14 @@
   function markDeleted(table, id) {
     if (!TABLES.includes(table)) throw new Error(`Tipo de registro inválido: ${table}`);
     const key = String(id);
-    const existing = cache[table][key];
-    if (!existing) return;
+    const existing = cache[table][key] || {
+      id: key,
+      owner_id: session && session.user ? session.user.id : null,
+      data: table === 'songs'
+        ? { id: key, title: key }
+        : { id: key, name: key, category: '' },
+      updated_at: new Date(0).toISOString()
+    };
     cache[table][key] = Object.assign({}, existing, {
       updated_at: nextTimestamp(existing.updated_at),
       deleted_at: new Date().toISOString(),

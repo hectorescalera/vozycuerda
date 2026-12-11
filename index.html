@@ -184,13 +184,12 @@
           <div class="panel-header has-divider">
             <div>
               <h2 id="setlist-panel-title" class="panel-title">Set lists</h2>
-              <input id="setlist-name-input" class="setlist-name-input" type="text" aria-label="Nombre del set list" hidden>
+              <div id="setlist-name-wrap" class="setlist-name-wrap" hidden>
+                <span class="setlist-name-label">Set list activo</span>
+                <input id="setlist-name-input" class="setlist-name-input" type="text" aria-label="Nombre del set list">
+              </div>
               <div class="setlist-meta-row">
                 <p id="setlist-subtitle" class="panel-subtitle">Elige un set list para comenzar</p>
-                <button id="liturgy-season-btn" type="button" class="season-chip" title="Tiempo litúrgico según fecha (clic para alternar)">
-                  <span class="material-symbols-outlined season-chip-icon" aria-hidden="true">auto_awesome</span>
-                  <span id="liturgy-season-label">Adviento</span>
-                </button>
               </div>
             </div>
 
@@ -205,16 +204,16 @@
               <button id="btn-share-setlist" type="button" class="tiny-icon-btn" title="Copiar enlace del set list" aria-label="Copiar enlace del set list" hidden>
                 <span class="material-symbols-outlined">link</span>
               </button>
+              <button id="btn-setlist-settings" type="button" class="tiny-icon-btn" title="Configurar set list" aria-label="Configurar set list" hidden>
+                <span class="material-symbols-outlined">settings</span>
+              </button>
               <button id="btn-load-setlist" type="button" class="tiny-icon-btn" title="Volver a set lists" aria-label="Volver a set lists" hidden>
                 <span class="material-symbols-outlined">arrow_back</span>
+                <span>Set lists</span>
               </button>
             </div>
           </div>
 
-          <label id="setlist-duplicate-option" class="setlist-option" hidden>
-            <input id="allow-setlist-duplicates" type="checkbox">
-            <span>Permitir canciones repetidas</span>
-          </label>
           <div id="setlist-groups" class="setlist-groups"></div>
         </div>
 
@@ -267,8 +266,8 @@
     <main id="lyric-viewport" class="stage-main">
       <div class="song-header">
         <div>
-          <h1 id="song-title" class="song-title">Vienen con Alegría</h1>
-          <p id="song-meta" class="song-meta">Canto Litúrgico · Vals suave</p>
+          <h1 id="song-title" class="song-title">Sin canción seleccionada</h1>
+          <p id="song-meta" class="song-meta">Selecciona una canción del repertorio.</p>
           <p id="song-notes" class="song-notes" hidden></p>
         </div>
         <div class="stage-song-actions">
@@ -335,6 +334,37 @@
     </div>
   </div>
   <div id="sync-toast" class="sync-toast" role="status" aria-live="polite" hidden></div>
+
+  <div id="modal-setlist-settings" class="modal-backdrop" hidden>
+    <div class="modal-card setlist-settings-card" role="dialog" aria-modal="true" aria-labelledby="setlist-settings-title">
+      <div class="modal-head">
+        <h2 id="setlist-settings-title" class="panel-title">Configuración del set list</h2>
+        <button type="button" class="close-modal" data-close-modal="modal-setlist-settings" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+
+      <label class="settings-toggle" for="allow-setlist-duplicates">
+        <span>
+          <strong>Permitir canciones repetidas</strong>
+          <small>Usa una canción más de una vez en el set list.</small>
+        </span>
+        <input id="allow-setlist-duplicates" type="checkbox">
+      </label>
+
+      <div id="setlist-season-setting" class="settings-field">
+        <label for="setlist-season-select">Tiempo litúrgico</label>
+        <select id="setlist-season-select">
+          <option value="">Automático</option>
+        </select>
+      </div>
+
+      <fieldset id="setlist-visible-sections" class="settings-section-list">
+        <legend>Secciones visibles</legend>
+        <div id="setlist-visible-section-options"></div>
+      </fieldset>
+    </div>
+  </div>
 
   <div id="modal-password-change" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="password-change-title">
