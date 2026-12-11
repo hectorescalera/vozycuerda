@@ -384,6 +384,10 @@
   }
 
   function showView(viewId) {
+    const stageView = document.getElementById('view-stage');
+    if (viewId !== 'view-stage' && stageView && stageView.classList.contains('is-active')) {
+      stopScrolling();
+    }
     if (viewId !== 'view-repertoire') closeSongPicker();
     document.querySelectorAll('.view').forEach((v) => v.classList.remove('is-active'));
     const target = document.getElementById(viewId);
