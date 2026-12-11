@@ -173,6 +173,15 @@
   let tunerFrameId = null;
   let tunerRequestId = 0;
   let tunerLastUpdate = 0;
+  let tunerMidiHistory = [];
+  let tunerSmoothedMidi = null;
+  let tunerIsTuned = false;
+  let tunerTuneInFrames = 0;
+  let tunerTuneOutFrames = 0;
+  let tunerNoSignalFrames = 0;
+  let referenceOscillator = null;
+  let referenceGain = null;
+  let activeReferenceButton = null;
   let audioRecorder = null;
   let recorderStream = null;
   let recordingChunks = [];
@@ -1956,38 +1965,94 @@
     updateSpeedUI();
   }
 
-  function playTone(freq) {
+  function getTunerReferenceVolume() {
+    const input = document.getElementById('tuner-volume');
+    const value = input ? Number(input.value) : 80;
+    return Math.max(0, Math.min(100, value)) / 100 * 0.85;
+  }
+
+  function updateTunerReferenceVolume() {
+    const input = document.getElementById('tuner-volume');
+    const output = document.getElementById('tuner-volume-value');
+    if (!input) return;
+    if (output) output.textContent = `${input.value}%`;
+    if (referenceGain && audioCtx) {
+      const now = audioCtx.currentTime;
+      referenceGain.gain.cancelScheduledValues(now);
+      referenceGain.gain.setTargetAtTime(Math.max(getTunerReferenceVolume(), 0.0001), now, 0.025);
+    }
+  }
+
+  function stopReferenceTone() {
+    const oscillator = referenceOscillator;
+    const gain = referenceGain;
+    referenceOscillator = null;
+    referenceGain = null;
+    if (activeReferenceButton) {
+      activeReferenceButton.setAttribute('aria-pressed', 'false');
+      activeReferenceButton = null;
+    }
+    if (!oscillator || !gain || !audioCtx) return;
+
+    const now = audioCtx.currentTime;
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setTargetAtTime(0.0001, now, 0.025);
+    oscillator.stop(now + 0.09);
+  }
+
+  async function toggleReferenceTone(freq, note, button) {
+    if (referenceOscillator && activeReferenceButton === button) {
+      stopReferenceTone();
+      return false;
+    }
+    if (tunerStream) stopTuner('Micrófono detenido para reproducir la referencia.');
+    stopReferenceTone();
+
     const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
     if (!AudioContextConstructor) {
       throw new Error('Este navegador no admite la reproducción de audio.');
     }
 
     audioCtx = audioCtx || new AudioContextConstructor();
-    return audioCtx.resume().then(() => {
-      if (audioCtx.state !== 'running') {
-        throw new Error('El navegador mantiene el audio suspendido.');
+    await audioCtx.resume();
+    if (audioCtx.state !== 'running') {
+      throw new Error('El navegador mantiene el audio suspendido.');
+    }
+
+    const oscillator = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const startAt = audioCtx.currentTime;
+    oscillator.type = 'triangle';
+    oscillator.frequency.value = freq;
+    gain.gain.setValueAtTime(0.0001, startAt);
+    gain.gain.exponentialRampToValueAtTime(
+      Math.max(getTunerReferenceVolume(), 0.0001),
+      startAt + 0.035
+    );
+    oscillator.connect(gain);
+    gain.connect(audioCtx.destination);
+    oscillator.addEventListener('ended', () => {
+      oscillator.disconnect();
+      gain.disconnect();
+      if (referenceOscillator === oscillator) {
+        referenceOscillator = null;
+        referenceGain = null;
+        if (activeReferenceButton) activeReferenceButton.setAttribute('aria-pressed', 'false');
+        activeReferenceButton = null;
       }
-
-      const oscillator = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      const startAt = audioCtx.currentTime;
-      const volume = 0.35;
-
-      oscillator.type = 'triangle';
-      oscillator.frequency.value = freq;
-      gain.gain.setValueAtTime(0.0001, startAt);
-      gain.gain.exponentialRampToValueAtTime(volume, startAt + 0.02);
-      gain.gain.setValueAtTime(volume, startAt + 0.95);
-      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + 1.1);
-      oscillator.connect(gain);
-      gain.connect(audioCtx.destination);
-      oscillator.addEventListener('ended', () => {
-        oscillator.disconnect();
-        gain.disconnect();
-      }, { once: true });
+    }, { once: true });
+    try {
       oscillator.start(startAt);
-      oscillator.stop(startAt + 1.11);
-    });
+    } catch (error) {
+      oscillator.disconnect();
+      gain.disconnect();
+      throw error;
+    }
+    referenceOscillator = oscillator;
+    referenceGain = gain;
+    activeReferenceButton = button;
+    button.setAttribute('aria-pressed', 'true');
+    return true;
   }
 
   function estimateTunerPitch(samples, sampleRate) {
@@ -2001,59 +2066,65 @@
     }
     mean /= length;
 
+    const signal = new Float32Array(length);
     let sumSquares = 0;
     for (let i = 0; i < length; i += 1) {
-      const value = samples[i * stride] - mean;
-      sumSquares += value * value;
+      signal[i] = samples[i * stride] - mean;
+      sumSquares += signal[i] * signal[i];
     }
-    if (Math.sqrt(sumSquares / length) < 0.006) return null;
+    if (Math.sqrt(sumSquares / length) < 0.003) return null;
 
-    const minLag = Math.max(2, Math.floor(effectiveSampleRate / 4500));
-    const maxLag = Math.min(length - 2, Math.ceil(effectiveSampleRate / 27.5) + 1);
-    const correlations = new Float32Array(maxLag + 1);
+    const minLag = Math.max(2, Math.floor(effectiveSampleRate / 1500));
+    const maxLag = Math.min(length - 2, Math.ceil(effectiveSampleRate / 27.5));
+    const comparisonLength = length - maxLag;
+    const differences = new Float32Array(maxLag + 1);
 
-    for (let lag = minLag; lag <= maxLag; lag += 1) {
-      let product = 0;
-      let leftEnergy = 0;
-      let rightEnergy = 0;
-
-      for (let i = 0; i < length - lag; i += 1) {
-        const left = samples[i * stride] - mean;
-        const right = samples[(i + lag) * stride] - mean;
-        product += left * right;
-        leftEnergy += left * left;
-        rightEnergy += right * right;
+    for (let lag = 1; lag <= maxLag; lag += 1) {
+      let difference = 0;
+      for (let i = 0; i < comparisonLength; i += 1) {
+        const delta = signal[i] - signal[i + lag];
+        difference += delta * delta;
       }
-
-      const energy = Math.sqrt(leftEnergy * rightEnergy);
-      correlations[lag] = energy ? product / energy : 0;
+      differences[lag] = difference;
     }
 
-    let previous = correlations[minLag];
-    let rising = false;
-    let bestLag = 0;
-    let bestCorrelation = 0;
+    const normalizedDifferences = new Float32Array(maxLag + 1);
+    let cumulativeDifference = 0;
+    for (let lag = 1; lag <= maxLag; lag += 1) {
+      cumulativeDifference += differences[lag];
+      normalizedDifferences[lag] = cumulativeDifference
+        ? differences[lag] * lag / cumulativeDifference
+        : 1;
+    }
 
-    for (let lag = minLag + 1; lag <= maxLag; lag += 1) {
-      const current = correlations[lag];
-      if (current > previous) {
-        rising = true;
-      } else if (rising) {
-        bestLag = lag - 1;
-        bestCorrelation = previous;
+    let bestLag = 0;
+    let bestDifference = 1;
+    for (let lag = minLag; lag <= maxLag; lag += 1) {
+      if (normalizedDifferences[lag] < bestDifference) {
+        bestDifference = normalizedDifferences[lag];
+        bestLag = lag;
+      }
+    }
+    if (bestDifference > 0.32) return null;
+
+    const acceptableDifference = bestDifference + Math.max(0.035, bestDifference * 0.2);
+    for (let lag = minLag; lag < maxLag; lag += 1) {
+      if (
+        normalizedDifferences[lag] <= acceptableDifference
+        && normalizedDifferences[lag] <= normalizedDifferences[lag - 1]
+        && normalizedDifferences[lag] <= normalizedDifferences[lag + 1]
+      ) {
+        bestLag = lag;
         break;
       }
-      previous = current;
     }
 
-    if (!bestLag || bestCorrelation < 0.55) return null;
-
-    const left = correlations[bestLag - 1];
-    const center = correlations[bestLag];
-    const right = correlations[bestLag + 1];
+    const left = normalizedDifferences[bestLag - 1];
+    const center = normalizedDifferences[bestLag];
+    const right = normalizedDifferences[bestLag + 1];
     const curvature = left - (2 * center) + right;
     const adjustment = curvature
-      ? 0.5 * (left - right) / curvature
+      ? Math.max(-1, Math.min(1, 0.5 * (left - right) / curvature))
       : 0;
     const period = bestLag + adjustment;
     return period > 0 ? effectiveSampleRate / period : null;
@@ -2062,16 +2133,30 @@
   function updateTunerMeter(position, stateName, message, label) {
     const meterEl = document.getElementById('tuner-meter');
     const guidanceEl = document.getElementById('tuner-guidance');
+    const modalEl = document.getElementById('modal-tuner');
     meterEl.dataset.state = stateName;
     meterEl.style.setProperty('--tuner-position', `${position}%`);
     meterEl.setAttribute('aria-label', label);
     guidanceEl.textContent = message;
+    if (modalEl) modalEl.dataset.tunerState = stateName;
+  }
+
+  function resetTunerStability() {
+    tunerMidiHistory = [];
+    tunerSmoothedMidi = null;
+    tunerIsTuned = false;
+    tunerTuneInFrames = 0;
+    tunerTuneOutFrames = 0;
+    tunerNoSignalFrames = 0;
   }
 
   function renderTunerPitch(frequency) {
     const noteEl = document.getElementById('tuner-note');
     const statusEl = document.getElementById('tuner-status');
-    if (!frequency) {
+    if (!Number.isFinite(frequency) || frequency <= 0) {
+      tunerNoSignalFrames += 1;
+      if (tunerNoSignalFrames < 4 && tunerSmoothedMidi !== null) return;
+      resetTunerStability();
       noteEl.textContent = '--';
       statusEl.textContent = 'Sin tono detectado';
       updateTunerMeter(
@@ -2083,26 +2168,56 @@
       return;
     }
 
+    tunerNoSignalFrames = 0;
     const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
     const midiFloat = 69 + (12 * Math.log2(frequency / 440));
-    const midiNote = Math.round(midiFloat);
-    const cents = Math.round((midiFloat - midiNote) * 100);
+    if (tunerSmoothedMidi !== null && Math.abs(midiFloat - tunerSmoothedMidi) > 1.5) {
+      resetTunerStability();
+    }
+    tunerMidiHistory.push(midiFloat);
+    if (tunerMidiHistory.length > 5) tunerMidiHistory.shift();
+    const sortedMidi = tunerMidiHistory.slice().sort((left, right) => left - right);
+    const medianMidi = sortedMidi[Math.floor(sortedMidi.length / 2)];
+    tunerSmoothedMidi = tunerSmoothedMidi === null
+      ? medianMidi
+      : tunerSmoothedMidi + 0.35 * (medianMidi - tunerSmoothedMidi);
+
+    const midiNote = Math.round(tunerSmoothedMidi);
+    const cents = Math.round((tunerSmoothedMidi - midiNote) * 100);
+    const absoluteCents = Math.abs(cents);
+    if (tunerIsTuned) {
+      tunerTuneOutFrames = absoluteCents > 10 ? tunerTuneOutFrames + 1 : 0;
+      if (tunerTuneOutFrames >= 3) {
+        tunerIsTuned = false;
+        tunerTuneInFrames = 0;
+        tunerTuneOutFrames = 0;
+      }
+    } else {
+      tunerTuneInFrames = absoluteCents <= 5 ? tunerTuneInFrames + 1 : 0;
+      if (tunerTuneInFrames >= 3) {
+        tunerIsTuned = true;
+        tunerTuneOutFrames = 0;
+      }
+    }
+
     const noteName = `${noteNames[(midiNote % 12 + 12) % 12]}${Math.floor(midiNote / 12) - 1}`;
-    const isTuned = Math.abs(cents) <= 3;
-    const tuningStatus = isTuned
+    const stableFrequency = 440 * (2 ** ((tunerSmoothedMidi - 69) / 12));
+    const tuningStatus = tunerIsTuned
       ? 'Afinada'
       : `${Math.abs(cents)} cents ${cents > 0 ? 'alta' : 'baja'}`;
-    const guidance = isTuned
-      ? '¡En tono! Mantén esta afinación.'
+    const guidance = tunerIsTuned
+      ? '¡En tono! El verde se mantiene hasta salir de ±10 cents.'
+      : absoluteCents <= 12
+        ? 'Muy cerca; ajusta despacio.'
       : cents < 0
         ? 'La nota está baja. Sube la afinación.'
         : 'La nota está alta. Baja la afinación.';
 
     noteEl.textContent = noteName;
-    statusEl.textContent = `${frequency.toFixed(1)} Hz · ${tuningStatus}`;
+    statusEl.textContent = `${stableFrequency.toFixed(1)} Hz · ${tuningStatus}`;
     updateTunerMeter(
-      cents + 50,
-      isTuned ? 'tuned' : cents < 0 ? 'flat' : 'sharp',
+      Math.max(0, Math.min(100, cents + 50)),
+      tunerIsTuned ? 'tuned' : absoluteCents <= 12 ? 'near' : cents < 0 ? 'flat' : 'sharp',
       `${guidance} (${cents > 0 ? '+' : ''}${cents} cents)`,
       `${noteName}, ${guidance} Desviación de ${cents} cents`
     );
@@ -2136,6 +2251,8 @@
   async function startTuner() {
     const statusEl = document.getElementById('tuner-status');
     const button = document.getElementById('btn-mic-tuner');
+    stopReferenceTone();
+    resetTunerStability();
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       const message = 'El micrófono requiere una conexión segura (HTTPS) y permiso del navegador.';
       statusEl.textContent = message;
@@ -2215,6 +2332,7 @@
     }
     tunerAnalyser = null;
     tunerBuffer = null;
+    resetTunerStability();
 
     const button = document.getElementById('btn-mic-tuner');
     if (button) {
@@ -3002,28 +3120,37 @@
         } else {
           const modalId = btn.getAttribute('data-close-modal');
           document.getElementById(modalId).hidden = true;
-          if (modalId === 'modal-tuner') stopTuner('Micrófono detenido.');
+          if (modalId === 'modal-tuner') {
+            stopReferenceTone();
+            stopTuner('Micrófono detenido.');
+          }
           if (modalId === 'modal-recorder') stopAudioRecording('Grabación cancelada al cerrar el panel.');
         }
       });
     });
 
+    document.getElementById('tuner-volume').addEventListener('input', updateTunerReferenceVolume);
+    updateTunerReferenceVolume();
     document.querySelectorAll('.string-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const freq = Number(btn.getAttribute('data-freq'));
         const note = btn.getAttribute('data-note');
-        document.getElementById('tuner-note').textContent = note;
         const statusEl = document.getElementById('tuner-status');
-        statusEl.textContent = `Reproduciendo referencia ${freq} Hz…`;
-        updateTunerMeter(
-          50,
-          'reference',
-          `Escucha la referencia de ${note} y afina la cuerda.`,
-          `Tono de referencia ${note}, ${freq} Hz`
-        );
         try {
-          await playTone(freq);
-          statusEl.textContent = `Referencia ${freq} Hz`;
+          const isPlaying = await toggleReferenceTone(freq, note, btn);
+          if (isPlaying) {
+            document.getElementById('tuner-note').textContent = note;
+            statusEl.textContent = `Referencia ${note} sonando · ${freq.toFixed(2)} Hz`;
+            updateTunerMeter(
+              50,
+              'reference',
+              `Tono continuo ${note}. Toca de nuevo el botón para detenerlo.`,
+              `Tono de referencia ${note}, ${freq.toFixed(2)} Hz, sonando`
+            );
+          } else {
+            statusEl.textContent = `Referencia ${note} detenida.`;
+            updateTunerMeter(50, 'idle', statusEl.textContent, statusEl.textContent);
+          }
         } catch (error) {
           statusEl.textContent = `No se pudo reproducir el tono: ${error.message}`;
           updateTunerMeter(50, 'idle', statusEl.textContent, statusEl.textContent);

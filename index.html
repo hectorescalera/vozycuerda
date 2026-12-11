@@ -424,14 +424,22 @@
           <span class="material-symbols-outlined">close</span>
         </button>
       </div>
-      <p class="panel-subtitle">Detecta notas de A0 a C8 aprox., incluyendo el registro del violín. Las referencias son de guitarra estándar.</p>
+      <p class="panel-subtitle">Referencias de guitarra estándar en temperamento igual (A4 = 440 Hz). Toca una cuerda para iniciar su tono continuo; vuelve a tocarla para detenerlo.</p>
       <div class="tuner-strings" id="tuner-strings">
-        <button type="button" class="string-btn" data-freq="82.41" data-note="E2">6ª · E</button>
-        <button type="button" class="string-btn" data-freq="110.00" data-note="A2">5ª · A</button>
-        <button type="button" class="string-btn" data-freq="146.83" data-note="D3">4ª · D</button>
-        <button type="button" class="string-btn" data-freq="196.00" data-note="G3">3ª · G</button>
-        <button type="button" class="string-btn" data-freq="246.94" data-note="B3">2ª · B</button>
-        <button type="button" class="string-btn" data-freq="329.63" data-note="E4">1ª · E</button>
+        <button type="button" class="string-btn" data-freq="82.40689" data-note="E2" aria-pressed="false">6ª · E2</button>
+        <button type="button" class="string-btn" data-freq="110" data-note="A2" aria-pressed="false">5ª · A2</button>
+        <button type="button" class="string-btn" data-freq="146.83238" data-note="D3" aria-pressed="false">4ª · D3</button>
+        <button type="button" class="string-btn" data-freq="195.99772" data-note="G3" aria-pressed="false">3ª · G3</button>
+        <button type="button" class="string-btn" data-freq="246.94165" data-note="B3" aria-pressed="false">2ª · B3</button>
+        <button type="button" class="string-btn" data-freq="329.62756" data-note="E4" aria-pressed="false">1ª · E4</button>
+      </div>
+      <div class="tuner-volume-control">
+        <label for="tuner-volume">
+          <span>Volumen de referencia</span>
+          <output id="tuner-volume-value" for="tuner-volume">80%</output>
+        </label>
+        <input id="tuner-volume" type="range" min="0" max="100" step="1" value="80">
+        <p class="tuner-control-hint">El tono permanece sonando hasta que vuelvas a tocar su botón. Al activar el micrófono se detiene para evitar interferencias.</p>
       </div>
       <div class="tuner-readout">
         <span id="tuner-note" class="tuner-note" aria-live="polite">--</span>
