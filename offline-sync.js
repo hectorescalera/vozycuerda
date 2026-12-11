@@ -3,6 +3,7 @@
   const SESSION_KEY = 'trio_legarbo_supabase_session_v1';
   const PAGE_SIZE = 1000;
   const TABLES = ['songs', 'setlists'];
+  const EMAIL_KEY = 'trio_legarbo_owner_email_v1';
   const config = global.SUPABASE_CONFIG || {};
 
   let hooks = null;
@@ -212,6 +213,32 @@
         session && session.user ? 'Cerrar sesión del dueño' : 'Iniciar sesión del dueño'
       );
     });
+    document.querySelectorAll('[data-password-change]').forEach((button) => {
+      button.hidden = !(session && session.user);
+    });
+  }
+
+  function rememberEmail(email) {
+    if (!email) return;
+    try {
+      localStorage.setItem(EMAIL_KEY, email);
+    } catch (error) {
+      setStatus(`No se pudo recordar el correo en este dispositivo: ${error.message}`, 'error');
+    }
+  }
+
+  function getRememberedEmail() {
+    try {
+      return localStorage.getItem(EMAIL_KEY) || '';
+    } catch (error) {
+      setStatus(`No se pudo leer el correo guardado: ${error.message}`, 'error');
+      return '';
+    }
+  }
+
+  function isInvalidRefreshToken(error) {
+    const message = String(error && error.message ? error.message : error);
+    return /refresh.?token.*(not.?found|invalid|expired|already.?used|revoked)|invalid refresh token/i.test(message);
   }
 
   function makeRecord(table, data, existing) {
@@ -289,15 +316,31 @@
   }
 
   async function refreshSession() {
-    if (!session || !session.refresh_token) throw new Error('La sesión venció; solicita un nuevo enlace de acceso.');
-    const response = await request(
-      'auth/v1/token?grant_type=refresh_token',
-      { method: 'POST', body: { refresh_token: session.refresh_token } },
-      { useSession: false, allowRefresh: false }
-    );
-    session = normalizeSession(response);
-    persistSession();
-    return session;
+    if (!session || !session.refresh_token) {
+      if (session) {
+        rememberEmail(session.user && session.user.email);
+        session = null;
+        persistSession();
+      }
+      throw new Error('No hay una sesión válida. Inicia sesión con el correo y la contraseña de la cuenta dueña.');
+    }
+    try {
+      const response = await request(
+        'auth/v1/token?grant_type=refresh_token',
+        { method: 'POST', body: { refresh_token: session.refresh_token } },
+        { useSession: false, allowRefresh: false }
+      );
+      session = normalizeSession(response);
+      persistSession();
+      return session;
+    } catch (error) {
+      if (isInvalidRefreshToken(error)) {
+        rememberEmail(session && session.user && session.user.email);
+        session = null;
+        persistSession();
+      }
+      throw error;
+    }
   }
 
   async function request(path, options, requestOptions) {
@@ -545,7 +588,7 @@
       .catch((error) => {
         const offline = !navigator.onLine;
         setStatus(
-          offline ? 'Sin conexión · los cambios quedan guardados localmente' : `No se pudo sincronizar: ${error.message}`,
+          offline ? 'Sin conexión · los cambios quedan guardados localmente' : `No se pudo sincronizar: ${authErrorMessage(error)}`,
           offline ? 'offline' : 'error'
         );
         throw error;
@@ -561,7 +604,7 @@
       return Promise.resolve(false);
     }
     return syncNow().catch((error) => {
-      setStatus(`No se pudo actualizar desde Supabase: ${error.message}`, 'error');
+      setStatus(`No se pudo actualizar desde Supabase: ${authErrorMessage(error)}`, 'error');
       return false;
     });
   }
@@ -570,12 +613,13 @@
     if (!isConfigured() || !navigator.onLine) return;
     if (syncTimer) window.clearTimeout(syncTimer);
     syncTimer = window.setTimeout(() => {
-      syncNow().catch((error) => setStatus(`No se pudo sincronizar: ${error.message}`, 'error'));
+      syncNow().catch((error) => setStatus(`No se pudo sincronizar: ${authErrorMessage(error)}`, 'error'));
     }, 500);
   }
 
   async function sendMagicLink(email) {
     if (!isConfigured()) throw new Error('Configura primero Supabase en supabase-config.js.');
+    rememberEmail(email);
     const isLocalHost = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
     if (location.protocol !== 'https:' && !isLocalHost) {
       throw new Error('Abre la app desde localhost o HTTPS para recibir el enlace mágico.');
@@ -599,6 +643,7 @@
     if (!password || password.length < 6) {
       throw new Error('Ingresa la contraseña de la cuenta del dueño.');
     }
+    rememberEmail(email);
     const result = await request('auth/v1/token?grant_type=password', {
       method: 'POST',
       body: { email, password }
@@ -609,7 +654,20 @@
     const authModal = document.getElementById('modal-auth');
     if (authModal) authModal.hidden = true;
     showMessage(`Sesión iniciada${session.user && session.user.email ? `: ${session.user.email}` : ''}.`, 'synced');
-    syncNow().catch((error) => setStatus(`No se pudo sincronizar: ${error.message}`, 'error'));
+    syncNow().catch((error) => setStatus(`No se pudo sincronizar: ${authErrorMessage(error)}`, 'error'));
+  }
+
+  async function changePassword(password) {
+    if (!session || !session.user) throw new Error('Inicia sesión para cambiar la contraseña.');
+    if (!password || password.length < 8) {
+      throw new Error('La contraseña debe tener al menos 8 caracteres.');
+    }
+    const user = await request('auth/v1/user', {
+      method: 'PUT',
+      body: { password }
+    });
+    if (user && typeof user === 'object') session.user = user;
+    persistSession();
   }
 
   function magicLinkCooldownMessage() {
@@ -629,6 +687,12 @@
     const message = String(error && error.message ? error.message : error);
     if (/rate limit|too many requests|email rate/i.test(message)) {
       return 'Supabase rechazó el correo por límite de envío. Espera a que se restablezca el límite o configura un proveedor SMTP propio en Supabase.';
+    }
+    if (/invalid login credentials|invalid email or password/i.test(message)) {
+      return 'El correo o la contraseña no coinciden. Si esta cuenta se creó con enlace mágico, establece primero una contraseña para ella en Supabase.';
+    }
+    if (isInvalidRefreshToken(error)) {
+      return 'La sesión guardada en este dispositivo venció. Inicia sesión una vez más; el correo ya queda recordado.';
     }
     return message;
   }
@@ -651,6 +715,7 @@
     });
     const user = await request('auth/v1/user', {}, { allowRefresh: false });
     session.user = user;
+    rememberEmail(user.email);
     persistSession();
     history.replaceState(null, document.title, location.pathname + location.search);
     const authModal = document.getElementById('modal-auth');
@@ -660,6 +725,7 @@
   }
 
   async function signOut() {
+    rememberEmail(session && session.user && session.user.email);
     if (session && session.access_token && isConfigured()) {
       try {
         await request('auth/v1/logout', { method: 'POST' });
@@ -678,6 +744,13 @@
   function bindControls() {
     if (controlsBound) return;
     controlsBound = true;
+    const emailInput = document.getElementById('auth-email');
+    if (emailInput) {
+      emailInput.value = session && session.user && session.user.email
+        ? session.user.email
+        : getRememberedEmail();
+    }
+
     document.addEventListener('click', (event) => {
       const settingsButton = event.target.closest('[data-sync-settings-open]');
       if (settingsButton) {
@@ -689,8 +762,20 @@
       if (syncButton) {
         syncButton.disabled = true;
         syncNow()
-          .catch((error) => setStatus(`No se pudo sincronizar: ${error.message}`, 'error'))
+          .catch((error) => setStatus(`No se pudo sincronizar: ${authErrorMessage(error)}`, 'error'))
           .finally(() => { syncButton.disabled = false; });
+        return;
+      }
+      const passwordChangeButton = event.target.closest('[data-password-change]');
+      if (passwordChangeButton) {
+        const settingsModal = document.getElementById('modal-sync-settings');
+        const passwordModal = document.getElementById('modal-password-change');
+        if (settingsModal) settingsModal.hidden = true;
+        if (passwordModal) passwordModal.hidden = false;
+        const form = document.getElementById('change-password-form');
+        if (form) form.reset();
+        document.getElementById('change-password-status').textContent = '';
+        document.getElementById('new-owner-password').focus();
         return;
       }
       const authButton = event.target.closest('[data-sync-auth]');
@@ -714,6 +799,10 @@
         const email = document.getElementById('auth-email').value.trim();
         const password = document.getElementById('auth-password').value;
         const status = document.getElementById('auth-status');
+        if (!email) {
+          status.textContent = 'Escribe el correo de la cuenta dueña de Supabase.';
+          return;
+        }
         passwordButton.disabled = true;
         status.textContent = 'Iniciando sesión…';
         try {
@@ -748,6 +837,34 @@
         }
       });
     }
+
+    const passwordForm = document.getElementById('change-password-form');
+    if (passwordForm) {
+      passwordForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const password = document.getElementById('new-owner-password').value;
+        const confirmation = document.getElementById('confirm-owner-password').value;
+        const status = document.getElementById('change-password-status');
+        const button = document.getElementById('save-owner-password');
+        if (password !== confirmation) {
+          status.textContent = 'Las contraseñas no coinciden.';
+          return;
+        }
+
+        button.disabled = true;
+        status.textContent = 'Actualizando contraseña…';
+        try {
+          await changePassword(password);
+          passwordForm.reset();
+          document.getElementById('modal-password-change').hidden = true;
+          showMessage('Contraseña actualizada. Este dispositivo conservará la sesión.', 'synced');
+        } catch (error) {
+          status.textContent = `No se pudo cambiar la contraseña: ${authErrorMessage(error)}`;
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
   }
 
   async function start(options) {
@@ -767,12 +884,12 @@
     } catch (error) {
       const offline = !navigator.onLine;
       setStatus(
-        offline ? 'Sin conexión · los cambios quedan guardados localmente' : `Sincronización pendiente: ${error.message}`,
+        offline ? 'Sin conexión · los cambios quedan guardados localmente' : `Sincronización pendiente: ${authErrorMessage(error)}`,
         offline ? 'offline' : 'error'
       );
     }
     window.addEventListener('online', () => {
-      syncNow().catch((error) => setStatus(`No se pudo sincronizar: ${error.message}`, 'error'));
+      syncNow().catch((error) => setStatus(`No se pudo sincronizar: ${authErrorMessage(error)}`, 'error'));
     });
     window.addEventListener('offline', renderStatus);
     document.addEventListener('visibilitychange', () => {

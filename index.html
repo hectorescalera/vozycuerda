@@ -325,15 +325,43 @@
           <span class="material-symbols-outlined">close</span>
         </button>
       </div>
-      <p class="panel-subtitle sync-modal-description">Todos pueden leer. Solo el dueño inicia sesión para publicar; la sesión se recuerda en ese navegador o app y no se repite al sincronizar.</p>
+      <p class="panel-subtitle sync-modal-description">Todos pueden leer. El dueño usa la misma cuenta en sus dispositivos; cada uno recuerda su sesión y no pide la contraseña al sincronizar.</p>
       <p class="sync-status sync-modal-status" data-sync-status role="status">Solo local</p>
       <div class="sync-modal-actions">
         <button type="button" class="sync-action-btn" data-sync-now>Sincronizar</button>
+        <button type="button" class="sync-action-btn" data-password-change hidden>Cambiar contraseña</button>
         <button type="button" class="sync-action-btn" data-sync-auth>Acceso del dueño</button>
       </div>
     </div>
   </div>
   <div id="sync-toast" class="sync-toast" role="status" aria-live="polite" hidden></div>
+
+  <div id="modal-password-change" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="password-change-title">
+      <div class="modal-head">
+        <h2 id="password-change-title" class="panel-title">Cambiar contraseña</h2>
+        <button type="button" class="close-modal" data-close-modal="modal-password-change" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <p class="panel-subtitle">La contraseña se actualiza en tu cuenta de Supabase y no se guarda en este dispositivo.</p>
+      <form id="change-password-form">
+        <label class="field" for="new-owner-password">
+          <span>Nueva contraseña</span>
+          <input id="new-owner-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+        </label>
+        <label class="field" for="confirm-owner-password">
+          <span>Confirma la nueva contraseña</span>
+          <input id="confirm-owner-password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+        </label>
+        <p id="change-password-status" class="panel-subtitle" role="status" aria-live="polite"></p>
+        <div class="modal-actions">
+          <button type="button" class="sync-action-btn" data-close-modal="modal-password-change">Cancelar</button>
+          <button id="save-owner-password" type="submit" class="primary-cta">Guardar contraseña</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <div id="modal-welcome-name" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="welcome-name-title">
@@ -367,19 +395,19 @@
       </div>
       <form id="auth-form">
         <label class="field" for="auth-email">
-          <span>Correo electrónico</span>
+          <span>Correo de la cuenta dueña</span>
           <input id="auth-email" type="email" autocomplete="email" required placeholder="tu@correo.com">
         </label>
         <label class="field" for="auth-password">
-          <span>Contraseña (opcional)</span>
-          <input id="auth-password" type="password" autocomplete="current-password" minlength="6" placeholder="Usa una contraseña configurada en Supabase">
+          <span>Contraseña</span>
+          <input id="auth-password" type="password" autocomplete="current-password" minlength="6" placeholder="Contraseña de la cuenta dueña">
         </label>
         <p id="auth-status" class="panel-subtitle" aria-live="polite">
-          Puedes iniciar sesión con contraseña o solicitar un enlace mágico. El enlace debe abrirse en el mismo navegador donde usas la app.
+          Usa el mismo correo y contraseña en todos tus dispositivos. Cada dispositivo conserva su sesión. Si tu cuenta solo usaba enlace mágico, entra con él una vez y luego crea tu contraseña desde Sincronización.
         </p>
         <div class="modal-actions">
-          <button id="auth-password-login" type="button" class="tool-chip is-gold">Iniciar con contraseña</button>
-          <button id="auth-send-link" type="submit" class="primary-cta">Enviar enlace mágico</button>
+          <button id="auth-password-login" type="button" class="primary-cta">Entrar</button>
+          <button id="auth-send-link" type="submit" class="sync-action-btn">Usar enlace de acceso (alternativa)</button>
         </div>
       </form>
     </div>
@@ -408,6 +436,24 @@
       <div class="tuner-readout">
         <span id="tuner-note" class="tuner-note" aria-live="polite">--</span>
         <span id="tuner-status" class="panel-subtitle tuner-status" role="status">Listo para escuchar o dar tono</span>
+      </div>
+      <div id="tuner-meter" class="tuner-meter" data-state="idle" role="img" aria-label="Afinador sin señal">
+        <div class="tuner-meter-directions" aria-hidden="true">
+          <span>Baja</span>
+          <span>En tono</span>
+          <span>Alta</span>
+        </div>
+        <div class="tuner-meter-track" aria-hidden="true">
+          <span class="tuner-meter-indicator" id="tuner-meter-indicator"></span>
+        </div>
+        <div class="tuner-meter-markers" aria-hidden="true">
+          <span>-50</span>
+          <span>-25</span>
+          <span>0</span>
+          <span>+25</span>
+          <span>+50 cents</span>
+        </div>
+        <p id="tuner-guidance" class="tuner-guidance">Activa el micrófono y toca una cuerda.</p>
       </div>
       <div class="modal-actions">
         <button id="btn-mic-tuner" type="button" class="primary-cta" aria-pressed="false">Activar Micrófono</button>

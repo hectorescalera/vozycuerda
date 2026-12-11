@@ -3,6 +3,7 @@
   const NOTES_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const NOTES_FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
   const STORAGE_KEY = 'trio_legarbo_state_v2';
+  const BACKUP_IMPORT_KEY = STORAGE_KEY + '_backup_2026_12_10_imported';
   const EDITOR_DRAFT_KEY = STORAGE_KEY + '_editor_drafts';
   const VISITOR_NAME_KEY = 'trio_legarbo_visitor_name_v1';
   const VISITOR_NAME_PROMPTED_KEY = VISITOR_NAME_KEY + '_prompted';
@@ -254,9 +255,53 @@
     if (!savedSetlists.some((setlist) => setlist.id === state.currentSetlistId)) {
       state.currentSetlistId = null;
     }
+    importPendingBackup();
+  }
+
+  function importPendingBackup() {
+    let alreadyImported;
+    try {
+      alreadyImported = localStorage.getItem(BACKUP_IMPORT_KEY) === 'true';
+    } catch (error) {
+      if (window.OfflineSync) window.OfflineSync.reportLocalReadFailure(error);
+      return;
+    }
+    if (alreadyImported) return;
+
+    const backupSongs = (Array.isArray(window.INITIAL_SONGS) ? window.INITIAL_SONGS : [])
+      .filter((song) => [
+        'vienen-con-alegria',
+        'vino-y-pan',
+        'pescador-de-hombres',
+        'alma-misionera',
+        'sabor-a-mi',
+        'contigo-aprendi'
+      ].includes(song.id));
+    if (!backupSongs.length) return;
+
+    const backupsById = new Map(backupSongs.map((song) => [song.id, normalizeSong(song)]));
+    const importedIds = new Set();
+    songs = songs.map((song) => {
+      const backup = backupsById.get(song.id);
+      if (!backup) return song;
+      importedIds.add(song.id);
+      return backup;
+    });
+    backupSongs.forEach((song) => {
+      if (importedIds.has(song.id)) return;
+      songs.push(backupsById.get(song.id));
+    });
+
+    if (!saveState()) return;
+    try {
+      localStorage.setItem(BACKUP_IMPORT_KEY, 'true');
+    } catch (error) {
+      if (window.OfflineSync) window.OfflineSync.reportLocalFailure(error);
+    }
   }
 
   function saveState() {
+    let saved = true;
     try {
       const activeSetlist = savedSetlists.find((setlist) => (
         setlist.id === state.currentSetlistId && setlist.category === state.category
@@ -268,9 +313,11 @@
       localStorage.setItem(STORAGE_KEY + '_songs', JSON.stringify(songs));
       localStorage.setItem(STORAGE_KEY + '_presets', JSON.stringify(savedSetlists));
     } catch (error) {
+      saved = false;
       if (window.OfflineSync) window.OfflineSync.reportLocalFailure(error);
     }
     if (window.OfflineSync) window.OfflineSync.capture(songs, savedSetlists);
+    return saved;
   }
 
   function getActiveSetlistIds() {
@@ -1148,11 +1195,15 @@
     }
 
     categorySetlists.forEach((setlist) => {
-      const card = document.createElement('button');
-      card.type = 'button';
+      const card = document.createElement('div');
       card.className = 'saved-setlist-card';
-      card.setAttribute('data-open-saved-setlist', setlist.id);
+      card.setAttribute('role', 'group');
+      card.setAttribute('aria-label', `Set list ${setlist.name}`);
 
+      const openButton = document.createElement('button');
+      openButton.type = 'button';
+      openButton.className = 'saved-setlist-open';
+      openButton.setAttribute('data-open-saved-setlist', setlist.id);
       const info = document.createElement('span');
       info.className = 'saved-setlist-info';
       const name = document.createElement('strong');
@@ -1166,7 +1217,27 @@
       icon.className = 'material-symbols-outlined';
       icon.setAttribute('aria-hidden', 'true');
       icon.textContent = 'chevron_right';
-      card.append(info, icon);
+      openButton.append(info, icon);
+
+      const actions = document.createElement('div');
+      actions.className = 'saved-setlist-actions';
+      [
+        ['edit', 'Editar', 'edit'],
+        ['clone', 'Clonar', 'content_copy'],
+        ['delete', 'Eliminar', 'delete']
+      ].forEach(([action, label, iconName]) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `saved-setlist-action${action === 'delete' ? ' is-danger' : ''}`;
+        button.setAttribute('data-setlist-action', action);
+        button.setAttribute('data-setlist-id', setlist.id);
+        button.setAttribute('aria-label', `${label} ${setlist.name}`);
+        button.setAttribute('title', `${label} ${setlist.name}`);
+        button.innerHTML = `<span class="material-symbols-outlined" aria-hidden="true">${iconName}</span>`;
+        actions.appendChild(button);
+      });
+
+      card.append(openButton, actions);
       groupsContainer.appendChild(card);
     });
   }
@@ -1177,6 +1248,55 @@
       return;
     }
     renderActiveSetlist();
+  }
+
+  function createSetlistId(category) {
+    const baseId = `set-${category}-${Date.now()}`;
+    let id = baseId;
+    let suffix = 2;
+    while (savedSetlists.some((setlist) => setlist.id === id)) {
+      id = `${baseId}-${suffix}`;
+      suffix += 1;
+    }
+    return id;
+  }
+
+  function openSavedSetlist(setlist, focusName) {
+    state.category = setlist.category;
+    state.catalogScope = 'category';
+    state.currentSetlistId = setlist.id;
+    state.setlistsByCategory[setlist.category] = Array.isArray(setlist.songIds)
+      ? setlist.songIds.slice()
+      : [];
+    syncTabs();
+    renderCatalog();
+    renderSetlist();
+    setActiveMobilePanel('setlist');
+    saveState();
+    if (focusName) document.getElementById('setlist-name-input').focus();
+  }
+
+  function cloneSetlist(setlist) {
+    const clone = Object.assign({}, setlist, {
+      id: createSetlistId(setlist.category),
+      name: `${setlist.name} (copia)`,
+      songIds: Array.isArray(setlist.songIds) ? setlist.songIds.slice() : []
+    });
+    savedSetlists.push(clone);
+    openSavedSetlist(clone);
+  }
+
+  function deleteSetlist(setlist) {
+    if (!window.confirm(`¿Eliminar el set list "${setlist.name}"?`)) return;
+    if (window.OfflineSync) window.OfflineSync.markDeleted('setlists', setlist.id);
+    savedSetlists = savedSetlists.filter((candidate) => candidate.id !== setlist.id);
+    if (state.currentSetlistId === setlist.id) {
+      state.currentSetlistId = null;
+      state.setlistsByCategory[setlist.category] = [];
+    }
+    renderCatalog();
+    renderSetlist();
+    saveState();
   }
 
   function renderActiveSetlist() {
@@ -1899,12 +2019,27 @@
     return period > 0 ? effectiveSampleRate / period : null;
   }
 
+  function updateTunerMeter(position, stateName, message, label) {
+    const meterEl = document.getElementById('tuner-meter');
+    const guidanceEl = document.getElementById('tuner-guidance');
+    meterEl.dataset.state = stateName;
+    meterEl.style.setProperty('--tuner-position', `${position}%`);
+    meterEl.setAttribute('aria-label', label);
+    guidanceEl.textContent = message;
+  }
+
   function renderTunerPitch(frequency) {
     const noteEl = document.getElementById('tuner-note');
     const statusEl = document.getElementById('tuner-status');
     if (!frequency) {
       noteEl.textContent = '--';
-      statusEl.textContent = 'Escuchando… toca una cuerda cerca del micrófono.';
+      statusEl.textContent = 'Sin tono detectado';
+      updateTunerMeter(
+        50,
+        'idle',
+        'Escuchando… toca una cuerda cerca del micrófono.',
+        'Afinador escuchando, sin señal de tono'
+      );
       return;
     }
 
@@ -1913,12 +2048,24 @@
     const midiNote = Math.round(midiFloat);
     const cents = Math.round((midiFloat - midiNote) * 100);
     const noteName = `${noteNames[(midiNote % 12 + 12) % 12]}${Math.floor(midiNote / 12) - 1}`;
-    const tuningStatus = Math.abs(cents) <= 3
+    const isTuned = Math.abs(cents) <= 3;
+    const tuningStatus = isTuned
       ? 'Afinada'
       : `${Math.abs(cents)} cents ${cents > 0 ? 'alta' : 'baja'}`;
+    const guidance = isTuned
+      ? '¡En tono! Mantén esta afinación.'
+      : cents < 0
+        ? 'La nota está baja. Sube la afinación.'
+        : 'La nota está alta. Baja la afinación.';
 
     noteEl.textContent = noteName;
     statusEl.textContent = `${frequency.toFixed(1)} Hz · ${tuningStatus}`;
+    updateTunerMeter(
+      cents + 50,
+      isTuned ? 'tuned' : cents < 0 ? 'flat' : 'sharp',
+      `${guidance} (${cents > 0 ? '+' : ''}${cents} cents)`,
+      `${noteName}, ${guidance} Desviación de ${cents} cents`
+    );
   }
 
   function analyzeTunerFrame(timestamp) {
@@ -1950,7 +2097,9 @@
     const statusEl = document.getElementById('tuner-status');
     const button = document.getElementById('btn-mic-tuner');
     if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      statusEl.textContent = 'El micrófono requiere una conexión segura (HTTPS) y permiso del navegador.';
+      const message = 'El micrófono requiere una conexión segura (HTTPS) y permiso del navegador.';
+      statusEl.textContent = message;
+      updateTunerMeter(50, 'idle', message, message);
       return;
     }
 
@@ -1958,6 +2107,7 @@
     let stream = null;
     button.disabled = true;
     statusEl.textContent = 'Solicitando acceso al micrófono…';
+    updateTunerMeter(50, 'idle', 'Solicitando acceso al micrófono…', 'Esperando permiso del micrófono');
 
     try {
       const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
@@ -1990,11 +2140,19 @@
       button.textContent = 'Detener micrófono';
       button.setAttribute('aria-pressed', 'true');
       statusEl.textContent = 'Escuchando… toca una cuerda cerca del micrófono.';
+      updateTunerMeter(
+        50,
+        'idle',
+        'Escuchando… toca una cuerda cerca del micrófono.',
+        'Afinador escuchando, esperando una nota'
+      );
       tunerFrameId = requestAnimationFrame(analyzeTunerFrame);
     } catch (error) {
       if (stream) stream.getTracks().forEach((track) => track.stop());
       if (requestId === tunerRequestId) {
-        statusEl.textContent = tunerPermissionMessage(error);
+        const message = tunerPermissionMessage(error);
+        statusEl.textContent = message;
+        updateTunerMeter(50, 'idle', message, message);
       }
     } finally {
       if (requestId === tunerRequestId) button.disabled = false;
@@ -2024,7 +2182,11 @@
       button.textContent = 'Activar Micrófono';
       button.setAttribute('aria-pressed', 'false');
     }
-    if (message) document.getElementById('tuner-status').textContent = message;
+    if (message) {
+      document.getElementById('tuner-note').textContent = '--';
+      document.getElementById('tuner-status').textContent = message;
+      updateTunerMeter(50, 'idle', message, message);
+    }
   }
 
   function formatRecordingTimestamp(date) {
@@ -2423,7 +2585,7 @@
       const name = prompt('Nombre del set list:', defaultName);
       if (!name || !name.trim()) return;
 
-      const id = `set-${state.category}-${Date.now()}`;
+      const id = createSetlistId(state.category);
       const setlist = { id, name: name.trim(), category: state.category, songIds: [], allowDuplicates: false };
       savedSetlists.push(setlist);
       state.currentSetlistId = id;
@@ -2479,21 +2641,26 @@
         document.querySelectorAll('.song-add-popover').forEach((popover) => popover.remove());
       }
 
-      const openSavedSetlist = e.target.closest('[data-open-saved-setlist]');
-      if (openSavedSetlist) {
+      const openSetlistButton = e.target.closest('[data-open-saved-setlist]');
+      if (openSetlistButton) {
         const selected = savedSetlists.find((setlist) => (
-          setlist.id === openSavedSetlist.getAttribute('data-open-saved-setlist')
+          setlist.id === openSetlistButton.getAttribute('data-open-saved-setlist')
         ));
         if (!selected) return;
-        state.category = selected.category;
-        state.catalogScope = 'category';
-        state.currentSetlistId = selected.id;
-        state.setlistsByCategory[selected.category] = selected.songIds.slice();
-        syncTabs();
-        renderCatalog();
-        renderSetlist();
-        setActiveMobilePanel('setlist');
-        saveState();
+        openSavedSetlist(selected);
+        return;
+      }
+
+      const setlistAction = e.target.closest('[data-setlist-action]');
+      if (setlistAction) {
+        const selected = savedSetlists.find((setlist) => (
+          setlist.id === setlistAction.getAttribute('data-setlist-id')
+        ));
+        if (!selected) return;
+        const action = setlistAction.getAttribute('data-setlist-action');
+        if (action === 'edit') openSavedSetlist(selected, true);
+        if (action === 'clone') cloneSetlist(selected);
+        if (action === 'delete') deleteSetlist(selected);
         return;
       }
 
@@ -2808,11 +2975,18 @@
         document.getElementById('tuner-note').textContent = note;
         const statusEl = document.getElementById('tuner-status');
         statusEl.textContent = `Reproduciendo referencia ${freq} Hz…`;
+        updateTunerMeter(
+          50,
+          'reference',
+          `Escucha la referencia de ${note} y afina la cuerda.`,
+          `Tono de referencia ${note}, ${freq} Hz`
+        );
         try {
           await playTone(freq);
           statusEl.textContent = `Referencia ${freq} Hz`;
         } catch (error) {
           statusEl.textContent = `No se pudo reproducir el tono: ${error.message}`;
+          updateTunerMeter(50, 'idle', statusEl.textContent, statusEl.textContent);
         }
       });
     });

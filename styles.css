@@ -1035,19 +1035,70 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 16px;
+  gap: 8px;
+  padding: 10px;
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
   background-color: var(--bg-card);
   color: var(--ink-primary);
   text-align: left;
-  cursor: pointer;
 }
 
 .saved-setlist-card:hover {
   border-color: var(--gold);
   background-color: var(--gold-container);
+}
+
+.saved-setlist-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.saved-setlist-open:focus-visible,
+.saved-setlist-action:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.saved-setlist-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.saved-setlist-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.saved-setlist-action:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.saved-setlist-action.is-danger:hover {
+  border-color: #e88787;
+  color: #e88787;
 }
 
 .saved-setlist-info {
@@ -1069,7 +1120,7 @@ html, body {
   font-size: 12px;
 }
 
-.saved-setlist-card > .material-symbols-outlined {
+.saved-setlist-open > .material-symbols-outlined {
   color: var(--gold);
 }
 
@@ -1566,6 +1617,96 @@ html, body {
   margin: 0;
   text-align: right;
   line-height: 1.4;
+}
+
+.tuner-meter {
+  padding: 16px 14px 12px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: var(--bg-card);
+}
+
+.tuner-meter-directions,
+.tuner-meter-markers {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.tuner-meter-directions {
+  margin-bottom: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.tuner-meter-directions span:nth-child(2) {
+  color: var(--success);
+}
+
+.tuner-meter-track {
+  position: relative;
+  height: 18px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    #c75b5b 0%,
+    #e5b869 34%,
+    #4ade80 47%,
+    #4ade80 53%,
+    #e5b869 66%,
+    #c75b5b 100%
+  );
+}
+
+.tuner-meter-track::after {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  left: 50%;
+  width: 2px;
+  background: var(--ink-primary);
+  content: "";
+  opacity: 0.75;
+}
+
+.tuner-meter-indicator {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: var(--tuner-position, 50%);
+  width: 5px;
+  height: 30px;
+  border: 1px solid var(--bg-surface);
+  border-radius: 4px;
+  background: var(--ink-primary);
+  box-shadow: 0 0 0 2px rgba(18, 18, 18, 0.32);
+  transform: translate(-50%, -50%);
+  transition: left 90ms linear, background-color 90ms linear;
+}
+
+.tuner-meter[data-state="tuned"] .tuner-meter-indicator {
+  background: var(--success);
+}
+
+.tuner-meter[data-state="flat"] .tuner-meter-indicator,
+.tuner-meter[data-state="sharp"] .tuner-meter-indicator {
+  background: var(--gold);
+}
+
+.tuner-meter-markers {
+  margin-top: 9px;
+  font-family: var(--font-chord);
+}
+
+.tuner-guidance {
+  margin: 14px 0 0;
+  color: var(--ink-primary);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
 }
 
 .recorder-description {
@@ -2074,6 +2215,25 @@ html, body {
 @media (max-width: 560px) {
   .editor-advanced-fields {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .saved-setlist-card {
+    gap: 4px;
+    padding: 8px;
+  }
+
+  .saved-setlist-open {
+    gap: 6px;
+    padding: 4px;
+  }
+
+  .saved-setlist-actions {
+    gap: 0;
+  }
+
+  .saved-setlist-action {
+    width: 30px;
+    height: 30px;
   }
 
   .editor-footer-btns {
