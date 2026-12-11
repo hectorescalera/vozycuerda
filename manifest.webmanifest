@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "MusicApp",
-  "short_name": "MusicApp",
+  "name": "Voz y Cuerdas",
+  "short_name": "Voz y Cuerdas",
   "description": "Atril y repertorio musical para Voz y Cuerdas.",
   "start_url": "./",
   "scope": "./",
