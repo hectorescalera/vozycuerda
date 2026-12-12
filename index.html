@@ -160,11 +160,15 @@
               <span class="material-symbols-outlined">sort</span>
             </button>
             <span id="sort-mode-label" class="muted-counter">Nombre</span>
+            <button id="btn-song-bank" type="button" class="tiny-icon-btn" title="Importar o exportar canciones" aria-label="Importar o exportar canciones">
+              <span class="material-symbols-outlined" aria-hidden="true">library_music</span>
+            </button>
             <button id="btn-close-song-picker" type="button" class="tiny-icon-btn song-picker-close" aria-label="Cerrar buscador de canciones" title="Cerrar">
               <span class="material-symbols-outlined">close</span>
             </button>
           </div>
         </div>
+        <input id="song-bank-file" type="file" accept=".txt,text/plain" hidden>
         <div class="catalog-search-row">
           <label class="search-box" for="search-input">
             <span class="material-symbols-outlined search-icon" aria-hidden="true">search</span>
@@ -268,6 +272,7 @@
         <div>
           <h1 id="song-title" class="song-title">Sin canción seleccionada</h1>
           <p id="song-meta" class="song-meta">Selecciona una canción del repertorio.</p>
+          <p id="song-review-status" class="review-status-note" hidden></p>
           <p id="song-notes" class="song-notes" hidden></p>
         </div>
         <div class="stage-song-actions">
@@ -334,6 +339,52 @@
     </div>
   </div>
   <div id="sync-toast" class="sync-toast" role="status" aria-live="polite" hidden></div>
+
+  <div id="modal-song-bank" class="modal-backdrop" hidden>
+    <div class="modal-card song-bank-card" role="dialog" aria-modal="true" aria-labelledby="song-bank-title">
+      <div class="modal-head">
+        <h2 id="song-bank-title" class="panel-title">Banco de canciones</h2>
+        <button type="button" class="close-modal" data-close-modal="modal-song-bank" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <p class="panel-subtitle">Exporta o importa canciones en texto para moverlas entre dispositivos.</p>
+      <p id="song-bank-status" class="panel-subtitle song-bank-status" role="status" aria-live="polite"></p>
+      <div id="song-bank-actions" class="song-bank-actions">
+        <button id="btn-export-song-bank" type="button" class="sync-action-btn">Descargar repertorio</button>
+        <button id="btn-import-song-bank" type="button" class="primary-cta">Elegir archivo .txt</button>
+      </div>
+      <div id="song-bank-preview" class="song-bank-preview" hidden>
+        <p id="song-bank-preview-summary" class="panel-subtitle"></p>
+        <label id="song-bank-update-option" class="song-bank-update-option" hidden>
+          <input id="song-bank-update-matches" type="checkbox">
+          <span>Actualizar coincidencias por ID del archivo</span>
+        </label>
+        <ul id="song-bank-preview-list" class="song-bank-preview-list"></ul>
+      </div>
+      <details class="song-bank-format">
+        <summary>Formato del archivo</summary>
+        <pre>=== CANCIÓN ===
+ID:
+Título: Nombre de la canción
+Tono: G
+Categoría: Misas
+Parte: Entrada
+Artista:
+Cejilla: 0
+
+G       D7      G
+Letra de ejemplo
+=== FIN CANCIÓN ===</pre>
+        <span class="panel-subtitle">Una canción por bloque. Coloca los acordes encima de su línea de letra.</span>
+        <span class="panel-subtitle">La app agrega un ID al exportar. Consérvalo para actualizar; bórralo al copiar un bloque para crear otra canción.</span>
+      </details>
+      <div id="song-bank-preview-actions" class="modal-actions song-bank-preview-actions" hidden>
+        <button id="btn-cancel-song-import" type="button" class="sync-action-btn">Cancelar</button>
+        <button id="btn-confirm-song-import" type="button" class="primary-cta">Agregar canciones</button>
+      </div>
+    </div>
+  </div>
 
   <div id="modal-setlist-settings" class="modal-backdrop" hidden>
     <div class="modal-card setlist-settings-card" role="dialog" aria-modal="true" aria-labelledby="setlist-settings-title">
@@ -541,6 +592,7 @@
         </button>
       </div>
       <p id="editor-draft-status" class="editor-draft-status" aria-live="polite"></p>
+      <p id="editor-review-status" class="review-status-note editor-review-status" hidden></p>
       <form id="new-song-form" class="editor-form">
         <div class="editor-split-grid">
           <div class="editor-input-pane">

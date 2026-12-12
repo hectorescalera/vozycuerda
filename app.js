@@ -57,6 +57,7 @@
   let stageReturnPanel = 'setlist';
   let editorDraftTimer = null;
   let editorDraftReadError = false;
+  let pendingSongBankImport = null;
 
   let state = {
     mode: 'trio',
@@ -158,6 +159,8 @@
       artist: song.artist || '',
       capo: Number.isFinite(Number(song.capo)) ? Number(song.capo) : 0,
       notes: song.notes || '',
+      portableId: typeof song.portableId === 'string' ? song.portableId : '',
+      needsReview: song.needsReview === true,
       lyricsInputMode: 'convert',
       lyricsSource: song.lyricsInputMode === 'convert' && typeof song.lyricsSource === 'string'
         ? song.lyricsSource
@@ -494,6 +497,10 @@
     return groups;
   }
 
+  function isChordOnlyLine(groups) {
+    return groups.length > 0 && groups.every((group) => group.chord && !group.lyric.trim());
+  }
+
   function getSectionTag(line) {
     const match = line.trim().match(/^\[(INTRO|ESTROFA|CORO|PUENTE)\]$/i);
     return match ? match[1].toUpperCase() : null;
@@ -639,6 +646,15 @@
         convertedLines.push(index);
         index += 1;
       } else {
+        const hasNoLyricsBelow = lyricLine === undefined
+          || !lyricLine.trim()
+          || Boolean(getSectionTag(lyricLine))
+          || Boolean(readChordLine(lyricLine));
+        if (chords && hasNoLyricsBelow) {
+          output.push(chords.map(({ chord }) => `[${chord}]`).join(' '));
+          continue;
+        }
+
         output.push(chordLine);
         if (looksLikeChordLine(chordLine)) {
           const reason = !chords
@@ -650,6 +666,483 @@
     }
 
     return { text: output.join('\n'), convertedCount: convertedLines.length, warnings };
+  }
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, (character) => ({
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;'
+    })[character]);
+  }
+
+  function normalizeSongBankValue(value) {
+    return String(value || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase();
+  }
+
+  function getSongBankPortableId(song) {
+    return song.portableId || song.id;
+  }
+
+  function parseSongBankDocument(source) {
+    const lines = String(source || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+    const entries = [];
+    const fileErrors = [];
+    const beginMarker = /^===\s*CANCI[ÓO]N\s*===$/i;
+    const endMarker = /^===\s*FIN\s+CANCI[ÓO]N\s*===$/i;
+    const fieldNames = {
+      titulo: 'title',
+      tono: 'baseKey',
+      categoria: 'category',
+      parte: 'moment',
+      genero: 'genre',
+      artista: 'artist',
+      cejilla: 'capo',
+      notas: 'notes',
+      id: 'portableId',
+      revision: 'revision'
+    };
+    const validKeys = new Set(
+      Array.from(document.querySelectorAll('#new-key option')).map((option) => option.value)
+    );
+
+    let lineIndex = 0;
+    while (lineIndex < lines.length) {
+      if (!lines[lineIndex].trim()) {
+        lineIndex += 1;
+        continue;
+      }
+      if (!beginMarker.test(lines[lineIndex].trim())) {
+        fileErrors.push(`Línea ${lineIndex + 1}: se esperaba "=== CANCIÓN ===".`);
+        lineIndex += 1;
+        continue;
+      }
+
+      const startLine = lineIndex + 1;
+      const metadata = {};
+      const warnings = [];
+      const errors = [];
+      let lyricHeader = null;
+      lineIndex += 1;
+      while (lineIndex < lines.length && !endMarker.test(lines[lineIndex].trim())) {
+        const currentLine = lines[lineIndex].trim();
+        const matchedLyricHeader = currentLine.match(/^letra\s*:\s*(.*)$/i);
+        if (matchedLyricHeader) {
+          lyricHeader = matchedLyricHeader;
+          lineIndex += 1;
+          break;
+        }
+        if (!currentLine) {
+          lineIndex += 1;
+          while (lineIndex < lines.length && !lines[lineIndex].trim()) lineIndex += 1;
+          if (lineIndex < lines.length && !endMarker.test(lines[lineIndex].trim())) {
+            lyricHeader = lines[lineIndex].trim().match(/^letra\s*:\s*(.*)$/i);
+            if (lyricHeader) lineIndex += 1;
+          }
+          break;
+        }
+        const fieldMatch = lines[lineIndex].match(/^\s*([^:]+)\s*:\s*(.*?)\s*$/);
+        if (fieldMatch) {
+          const field = fieldNames[normalizeSongBankValue(fieldMatch[1])];
+          if (field) metadata[field] = fieldMatch[2];
+          else warnings.push(`Campo no reconocido: ${fieldMatch[1].trim()}.`);
+        } else {
+          warnings.push(`Línea ${lineIndex + 1}: se tomó como inicio de la letra.`);
+          break;
+        }
+        lineIndex += 1;
+      }
+
+      if (lineIndex >= lines.length || endMarker.test(lines[lineIndex].trim())) {
+        errors.push('Falta el texto de la letra antes del cierre de la canción.');
+        while (lineIndex < lines.length && !endMarker.test(lines[lineIndex].trim())) lineIndex += 1;
+        if (lineIndex < lines.length) lineIndex += 1;
+        entries.push({ title: metadata.title || `Bloque desde línea ${startLine}`, errors, warnings });
+        continue;
+      }
+
+      const lyricsLines = lyricHeader && lyricHeader[1] ? [lyricHeader[1]] : [];
+      while (lineIndex < lines.length && !endMarker.test(lines[lineIndex].trim())) {
+        lyricsLines.push(lines[lineIndex]);
+        lineIndex += 1;
+      }
+      const hasEndMarker = lineIndex < lines.length;
+      if (hasEndMarker) lineIndex += 1;
+      else errors.push('Falta "=== FIN CANCIÓN ===".');
+
+      const title = String(metadata.title || '').trim();
+      const categoryValue = normalizeSongBankValue(metadata.category);
+      const category = ['misa', 'misas'].includes(categoryValue)
+        ? 'Misas'
+        : ['religioso', 'religioso/gral', 'religioso general'].includes(categoryValue)
+          ? RELIGIOUS_GENERAL_CATEGORY
+          : ['evento', 'eventos'].includes(categoryValue)
+            ? 'Eventos'
+            : '';
+      const baseKey = String(metadata.baseKey || '').trim();
+      const lyrics = lyricsLines.join('\n').trim();
+
+      if (!title) errors.push('Falta el título.');
+      if (!validKeys.has(baseKey)) errors.push(`Tono inválido o faltante: ${baseKey || 'sin tono'}.`);
+      if (!category) errors.push(`Categoría inválida o faltante: ${metadata.category || 'sin categoría'}.`);
+      if (!lyrics) errors.push('Falta la letra.');
+
+      let moment = '';
+      if (category === 'Misas') {
+        const matchedPart = MASS_PARTS.find((part) => (
+          normalizeSongBankValue(part) === normalizeSongBankValue(metadata.moment)
+        ));
+        if (matchedPart) moment = matchedPart;
+        else {
+          moment = MASS_PARTS[0];
+          warnings.push(`Parte faltante o no reconocida; se asignó "${moment}".`);
+        }
+      } else if (category === RELIGIOUS_GENERAL_CATEGORY) {
+        moment = RELIGIOUS_GENERAL_MOMENT;
+      }
+
+      let capo = 0;
+      if (metadata.capo !== undefined && metadata.capo !== '') {
+        const parsedCapo = Number(metadata.capo);
+        if (Number.isInteger(parsedCapo) && parsedCapo >= 0 && parsedCapo <= 12) capo = parsedCapo;
+        else warnings.push('Cejilla inválida; se asignó 0.');
+      }
+
+      const portableId = String(metadata.portableId || '').trim();
+      if (portableId && !/^[a-z0-9_-]{1,120}$/i.test(portableId)) {
+        warnings.push('ID de archivo inválido; se generará uno nuevo.');
+      }
+
+      const conversion = convertChordLinesToChordPro(lyrics);
+      warnings.push(...conversion.warnings);
+      const scope = category === 'Eventos' ? 'secular' : 'religioso';
+      const genre = String(metadata.genre || '').trim() || (
+        category === 'Misas' ? 'Litúrgico' : category === 'Eventos' ? 'Otro' : 'Otro religioso'
+      );
+
+      entries.push({
+        title: title || `Bloque desde línea ${startLine}`,
+        errors,
+        warnings,
+        song: errors.length ? null : {
+          title,
+          category,
+          repertoireType: scope,
+          genre,
+          moment,
+          baseKey,
+          artist: String(metadata.artist || '').trim(),
+          capo,
+          notes: String(metadata.notes || '').trim(),
+          chordPro: conversion.text,
+          lyricsInputMode: 'convert',
+          lyricsSource: lyrics,
+          portableId: /^[a-z0-9_-]{1,120}$/i.test(portableId) ? portableId : '',
+          needsReview: true
+        }
+      });
+    }
+
+    if (!entries.length && !fileErrors.length) {
+      fileErrors.push('El archivo no contiene bloques de canciones.');
+    }
+    return { entries, fileErrors };
+  }
+
+  function serializeSongBank(songsToExport) {
+    const safeField = (value) => String(value || '').replace(/\r?\n/g, ' ').trim();
+    return songsToExport.slice().sort((a, b) => (
+      a.category.localeCompare(b.category, 'es') || a.title.localeCompare(b.title, 'es')
+    )).map((song) => {
+      const lyrics = song.lyricsInputMode === 'convert' && song.lyricsSource
+        ? song.lyricsSource
+        : convertChordProToChordLines(song.chordPro || '');
+      return [
+        '=== CANCIÓN ===',
+        `ID: ${safeField(getSongBankPortableId(song))}`,
+        `Título: ${safeField(song.title)}`,
+        `Tono: ${safeField(song.baseKey)}`,
+        `Categoría: ${safeField(song.category)}`,
+        `Parte: ${safeField(song.moment)}`,
+        `Género: ${safeField(song.genre)}`,
+        `Artista: ${safeField(song.artist)}`,
+        `Cejilla: ${Number(song.capo) || 0}`,
+        `Notas: ${safeField(song.notes)}`,
+        `Revisión: ${song.needsReview ? 'Pendiente' : 'Revisada'}`,
+        '',
+        'Letra:',
+        String(lyrics || '').trim(),
+        '=== FIN CANCIÓN ==='
+      ].join('\n');
+    }).join('\n\n') + '\n';
+  }
+
+  function getSongBankImportMatch(entry) {
+    const incoming = entry.song;
+    if (incoming.portableId) {
+      const byId = songs.find((song) => getSongBankPortableId(song) === incoming.portableId);
+      if (byId) {
+        return {
+          type: byId.category === incoming.category ? 'id-match' : 'category-conflict',
+          song: byId
+        };
+      }
+    }
+
+    const title = normalizeSongBankValue(incoming.title);
+    const byTitle = songs.find((song) => (
+      song.category === incoming.category && normalizeSongBankValue(song.title) === title
+    ));
+    return byTitle ? { type: 'title-duplicate', song: byTitle } : { type: 'new', song: null };
+  }
+
+  function setSongBankStatus(message, kind) {
+    const status = document.getElementById('song-bank-status');
+    status.textContent = message;
+    status.dataset.kind = kind || 'normal';
+  }
+
+  function showSongBankActions() {
+    document.getElementById('song-bank-actions').hidden = false;
+    document.getElementById('song-bank-preview').hidden = true;
+    document.getElementById('song-bank-preview-actions').hidden = true;
+    document.getElementById('song-bank-update-option').hidden = true;
+    document.getElementById('song-bank-update-matches').checked = false;
+    document.getElementById('song-bank-preview-list').replaceChildren();
+    pendingSongBankImport = null;
+  }
+
+  function updateSongBankImportButton() {
+    if (!pendingSongBankImport) return;
+    const updateMatches = document.getElementById('song-bank-update-matches').checked;
+    const count = pendingSongBankImport.entries.filter((entry) => (
+      entry.song && (
+        getSongBankImportMatch(entry).type === 'new' ||
+        (updateMatches && getSongBankImportMatch(entry).type === 'id-match')
+      )
+    )).length;
+    const confirmButton = document.getElementById('btn-confirm-song-import');
+    confirmButton.disabled = count === 0;
+    confirmButton.textContent = count
+      ? `Importar ${count} canción${count === 1 ? '' : 'es'}`
+      : 'Sin canciones para importar';
+  }
+
+  function renderSongBankPreview(parsed, fileName) {
+    pendingSongBankImport = parsed;
+    const previewList = document.getElementById('song-bank-preview-list');
+    previewList.replaceChildren();
+
+    let validCount = 0;
+    let warningCount = 0;
+    let idMatchCount = 0;
+    let duplicateCount = 0;
+    let errorCount = parsed.fileErrors.length;
+
+    parsed.entries.forEach((entry) => {
+      const item = document.createElement('li');
+      item.className = 'song-bank-preview-item';
+      const title = document.createElement('span');
+      title.textContent = entry.title;
+      const status = document.createElement('span');
+      let label = '';
+
+      if (entry.errors.length || !entry.song) {
+        errorCount += entry.errors.length || 1;
+        label = 'No se importará';
+        status.className = 'is-error';
+      } else {
+        validCount += 1;
+        warningCount += entry.warnings.length;
+        const match = getSongBankImportMatch(entry);
+        if (match.type === 'new') {
+          label = entry.warnings.length ? 'Nueva · revisar formato' : 'Nueva · revisar';
+        } else if (match.type === 'id-match') {
+          idMatchCount += 1;
+          label = 'Coincide por ID · omitida';
+        } else if (match.type === 'category-conflict') {
+          duplicateCount += 1;
+          label = 'Categoría distinta · omitida';
+          status.className = 'is-warning';
+        } else {
+          duplicateCount += 1;
+          label = 'Título repetido · omitida';
+          status.className = 'is-warning';
+        }
+      }
+
+      status.textContent = label;
+      item.append(title, status);
+      previewList.appendChild(item);
+
+      if (entry.warnings.length) {
+        const warning = document.createElement('li');
+        warning.className = 'song-bank-preview-item';
+        warning.textContent = entry.warnings.join(' ');
+        warning.classList.add('is-warning');
+        previewList.appendChild(warning);
+      }
+      if (entry.errors.length) {
+        const error = document.createElement('li');
+        error.className = 'song-bank-preview-item is-error';
+        error.textContent = entry.errors.join(' ');
+        previewList.appendChild(error);
+      }
+    });
+
+    parsed.fileErrors.forEach((message) => {
+      const error = document.createElement('li');
+      error.className = 'song-bank-preview-item is-error';
+      error.textContent = message;
+      previewList.appendChild(error);
+    });
+
+    const summary = [
+      `${validCount} ${validCount === 1 ? 'canción reconocida' : 'canciones reconocidas'} en ${fileName}.`,
+      warningCount ? `${warningCount} ${warningCount === 1 ? 'aviso' : 'avisos'} de formato.` : '',
+      errorCount ? `${errorCount} ${errorCount === 1 ? 'error' : 'errores'} que se omitirán.` : '',
+      duplicateCount ? `${duplicateCount} ${duplicateCount === 1 ? 'duplicado' : 'duplicados'} que se omitirán.` : '',
+      idMatchCount ? `${idMatchCount} ${idMatchCount === 1 ? 'coincidencia' : 'coincidencias'} por ID; ${idMatchCount === 1 ? 'se omitirá' : 'se omitirán'} salvo que elijas actualizarlas.` : ''
+    ].filter(Boolean).join(' ');
+    document.getElementById('song-bank-preview-summary').textContent = summary;
+    document.getElementById('song-bank-update-option').hidden = idMatchCount === 0;
+    document.getElementById('song-bank-actions').hidden = true;
+    document.getElementById('song-bank-preview').hidden = false;
+    document.getElementById('song-bank-preview-actions').hidden = false;
+    setSongBankStatus('Vista previa lista. Confirma para importar las canciones válidas.', 'normal');
+    updateSongBankImportButton();
+  }
+
+  function readSongBankFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result !== 'string') {
+          reject(new Error('el archivo no contiene texto legible'));
+          return;
+        }
+        resolve(reader.result);
+      };
+      reader.onerror = () => reject(reader.error || new Error('falló la lectura del archivo'));
+      reader.readAsText(file, 'UTF-8');
+    });
+  }
+
+  function createImportedSongId() {
+    let id = '';
+    do {
+      id = `import-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+    } while (songs.some((song) => song.id === id));
+    return id;
+  }
+
+  function importSongBank() {
+    if (!pendingSongBankImport) return;
+    const previousSongs = songs.slice();
+    const updateMatches = document.getElementById('song-bank-update-matches').checked;
+    let added = 0;
+    let updated = 0;
+    let skipped = 0;
+
+    pendingSongBankImport.entries.forEach((entry) => {
+      if (!entry.song || entry.errors.length) return;
+      const match = getSongBankImportMatch(entry);
+      if (match.type === 'id-match') {
+        if (!updateMatches) {
+          skipped += 1;
+          return;
+        }
+        const existingIndex = songs.findIndex((song) => song.id === match.song.id);
+        if (existingIndex < 0) {
+          skipped += 1;
+          return;
+        }
+        const existing = songs[existingIndex];
+        songs[existingIndex] = normalizeSong(Object.assign({}, existing, entry.song, {
+          id: existing.id,
+          portableId: existing.portableId || entry.song.portableId || existing.id,
+          needsReview: true
+        }));
+        savedSetlists.forEach((setlist) => {
+          if (!Array.isArray(setlist.songIds)) return;
+          setlist.songIds = setlist.songIds.map((setlistEntry) => (
+            getSetlistEntryId(setlistEntry) === existing.id
+              ? { songId: existing.id, moment: songs[existingIndex].moment, genre: songs[existingIndex].genre }
+              : setlistEntry
+          ));
+        });
+        updated += 1;
+        return;
+      }
+
+      if (match.type !== 'new') {
+        skipped += 1;
+        return;
+      }
+
+      const id = createImportedSongId();
+      const portableId = entry.song.portableId || id;
+      songs.unshift(normalizeSong(Object.assign({}, entry.song, {
+        id,
+        portableId,
+        needsReview: true
+      })));
+      added += 1;
+    });
+
+    if (!added && !updated) {
+      setSongBankStatus('No se agregaron canciones: revisa los duplicados o errores del archivo.', 'warning');
+      return;
+    }
+
+    if (!saveState()) {
+      songs = previousSongs;
+      renderCatalog();
+      renderSetlist();
+      renderStage();
+      updateLobbyCounts();
+      setSongBankStatus('No se pudieron guardar los cambios. Revisa el almacenamiento disponible e inténtalo otra vez.', 'error');
+      return;
+    }
+
+    renderCatalog();
+    renderSetlist();
+    renderStage();
+    updateLobbyCounts();
+    showSongBankActions();
+    setSongBankStatus(
+      `${added} ${added === 1 ? 'canción agregada' : 'canciones agregadas'} para revisar; `
+      + `${updated} ${updated === 1 ? 'canción actualizada' : 'canciones actualizadas'}; `
+      + `${skipped} ${skipped === 1 ? 'duplicado omitido' : 'duplicados omitidos'}.`,
+      'success'
+    );
+  }
+
+  function exportSongBank() {
+    if (!songs.length) {
+      setSongBankStatus('No hay canciones para exportar.', 'warning');
+      return;
+    }
+    try {
+      const blob = new Blob([serializeSongBank(songs)], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `repertorio-${new Date().toISOString().slice(0, 10)}.txt`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setSongBankStatus(`${songs.length} canción(es) preparadas para descargar.`, 'success');
+    } catch (error) {
+      setSongBankStatus(`No se pudo crear el archivo: ${error.message}`, 'error');
+    }
   }
 
   function setChordConvertStatus(message, isWarning) {
@@ -719,8 +1212,10 @@
         }
 
         const row = document.createElement('div');
-        row.className = 'chord-row';
-        parseChordProLine(line).forEach((group) => {
+        const groups = parseChordProLine(line);
+        const chordOnly = isChordOnlyLine(groups);
+        row.className = `chord-row${chordOnly ? ' is-chord-only' : ''}`;
+        groups.forEach((group) => {
           const syllable = document.createElement('span');
           syllable.className = 'syllable-group';
 
@@ -730,7 +1225,7 @@
 
           const lyric = document.createElement('span');
           lyric.className = 'lyric-slot';
-          lyric.textContent = group.lyric || ' ';
+          lyric.textContent = chordOnly ? '' : group.lyric || ' ';
 
           syllable.append(chord, lyric);
           row.appendChild(syllable);
@@ -762,6 +1257,7 @@
     if (!song) {
       document.getElementById('song-title').textContent = 'Sin canciones';
       document.getElementById('song-meta').textContent = '';
+      document.getElementById('song-review-status').hidden = true;
       document.getElementById('song-notes').hidden = true;
       document.getElementById('current-key').textContent = '—';
       document.getElementById('meta-key').textContent = '—';
@@ -777,6 +1273,9 @@
     document.getElementById('song-meta').textContent = [song.artist, song.meta, song.genre || song.category]
       .filter(Boolean)
       .join(' · ');
+    const reviewStatus = document.getElementById('song-review-status');
+    reviewStatus.textContent = 'Pendiente de revisión';
+    reviewStatus.hidden = !song.needsReview;
     const notes = document.getElementById('song-notes');
     notes.textContent = song.notes || '';
     notes.hidden = !song.notes;
@@ -811,9 +1310,11 @@
         }
 
         const row = document.createElement('div');
-        row.className = 'chord-row';
+        const groups = parseChordProLine(line);
+        const chordOnly = isChordOnlyLine(groups);
+        row.className = `chord-row${chordOnly ? ' is-chord-only' : ''}`;
 
-        parseChordProLine(line).forEach((grp) => {
+        groups.forEach((grp) => {
           const wrap = document.createElement('span');
           wrap.className = 'syllable-group';
 
@@ -823,7 +1324,7 @@
 
           const lyricEl = document.createElement('span');
           lyricEl.className = 'lyric-slot';
-          lyricEl.textContent = grp.lyric || ' ';
+          lyricEl.textContent = chordOnly ? '' : grp.lyric || ' ';
 
           wrap.appendChild(chordEl);
           wrap.appendChild(lyricEl);
@@ -945,32 +1446,36 @@
     filtered.forEach((song) => {
       const card = document.createElement('article');
       card.className = 'catalog-card';
-      const cardMeta = [song.genre, song.meta].filter(Boolean).join(' · ');
+      const cardMeta = escapeHtml([song.genre, song.meta].filter(Boolean).join(' · '));
+      const songId = escapeHtml(song.id);
+      const songTitle = escapeHtml(song.title);
+      const baseKey = escapeHtml(song.baseKey);
       const activeSetlist = activeMobilePanel === 'setlist' ? getCurrentSetlist() : null;
       const alreadyAdded = activeSetlist && Array.isArray(activeSetlist.songIds) &&
         activeSetlist.songIds.some((entry) => getSetlistEntryId(entry) === song.id);
       const allowDuplicates = activeSetlist && activeSetlist.allowDuplicates === true;
       const addButton = activeSetlist
         ? `<button type="button" class="add-to-active-set-btn${alreadyAdded && !allowDuplicates ? ' is-added' : ''}"
-              data-id="${song.id}" aria-label="${alreadyAdded && !allowDuplicates ? 'Agregada' : `Agregar ${song.title} al set list`}"
+              data-id="${songId}" aria-label="${alreadyAdded && !allowDuplicates ? 'Agregada' : `Agregar ${songTitle} al set list`}"
               title="${alreadyAdded && !allowDuplicates ? 'Agregada al set list' : 'Agregar al set list'}"
               ${alreadyAdded && !allowDuplicates ? 'disabled' : ''}>
               <span class="material-symbols-outlined">${alreadyAdded && !allowDuplicates ? 'check' : 'add'}</span>
               <span>${alreadyAdded && !allowDuplicates ? 'Agregada' : 'Agregar'}</span>
             </button>`
-        : `<button type="button" class="circle-btn add-song-btn" data-id="${song.id}" aria-label="Agregar ${song.title}">
+        : `<button type="button" class="circle-btn add-song-btn" data-id="${songId}" aria-label="Agregar ${songTitle}">
              <span class="material-symbols-outlined">add</span>
            </button>`;
       card.innerHTML = `
         <div>
-          <button type="button" class="catalog-card-title open-catalog-song" data-id="${song.id}" aria-label="Ver letra de ${song.title}" title="Ver letra">
-            ${song.title}
+          <button type="button" class="catalog-card-title open-catalog-song" data-id="${songId}" aria-label="Ver letra de ${songTitle}" title="Ver letra">
+            ${songTitle}
           </button>
           <p class="catalog-card-meta">${cardMeta}</p>
+          ${song.needsReview ? '<span class="catalog-review-badge"><span class="material-symbols-outlined" aria-hidden="true">pending_actions</span>Pendiente de revisión</span>' : ''}
         </div>
         <div class="catalog-card-actions">
-          <span class="tone-chip">${song.baseKey}</span>
-          <button type="button" class="circle-btn edit-song-btn" data-id="${song.id}" aria-label="Editar ${song.title}" title="Editar canción">
+          <span class="tone-chip">${baseKey}</span>
+          <button type="button" class="circle-btn edit-song-btn" data-id="${songId}" aria-label="Editar ${songTitle}" title="Editar canción">
             <span class="material-symbols-outlined">edit</span>
           </button>
           ${addButton}
@@ -1187,18 +1692,24 @@
   function createSetlistRow(song, entry, choices, choiceType, order) {
     const row = document.createElement('div');
     row.className = 'setlist-item';
+    const songTitle = escapeHtml(song.title);
+    const songId = escapeHtml(song.id);
+    const baseKey = escapeHtml(song.baseKey);
 
     let selectHtml = '';
     if (Array.isArray(choices) && choices.length) {
       const property = choiceType === 'genre' ? 'genre' : 'moment';
       const currentChoice = choices.includes(entry[property]) ? entry[property] : choices[0];
       const optionsHtml = choices
-        .map((choice) => `<option value="${choice}" ${choice === currentChoice ? 'selected' : ''}>${choice}</option>`)
+        .map((choice) => {
+          const safeChoice = escapeHtml(choice);
+          return `<option value="${safeChoice}" ${choice === currentChoice ? 'selected' : ''}>${safeChoice}</option>`;
+        })
         .join('');
       const selectClass = choiceType === 'genre' ? 'genre-mini-select' : 'moment-mini-select';
       const label = choiceType === 'genre' ? 'Cambiar categoría' : 'Cambiar parte de Misa';
       selectHtml = `
-        <select class="${selectClass}" data-index="${order - 1}" aria-label="${label} de ${song.title}">
+        <select class="${selectClass}" data-index="${order - 1}" aria-label="${label} de ${songTitle}">
           ${optionsHtml}
         </select>
       `;
@@ -1207,18 +1718,18 @@
     row.innerHTML = `
       <span class="setlist-item-order" aria-label="Orden ${order}">${order}</span>
       <div class="setlist-item-info">
-        <p class="setlist-item-title open-from-setlist" data-id="${song.id}">${song.title}</p>
-        <span class="setlist-item-tone">Tono ${song.baseKey}</span>
+        <p class="setlist-item-title open-from-setlist" data-id="${songId}">${songTitle}</p>
+        <span class="setlist-item-tone">Tono ${baseKey}</span>
       </div>
       <div class="setlist-item-controls">
         ${selectHtml}
-        <button type="button" class="circle-btn move-up-btn" data-index="${order - 1}" aria-label="Subir ${song.title}">
+        <button type="button" class="circle-btn move-up-btn" data-index="${order - 1}" aria-label="Subir ${songTitle}">
           <span class="material-symbols-outlined">arrow_upward</span>
         </button>
-        <button type="button" class="circle-btn move-down-btn" data-index="${order - 1}" aria-label="Bajar ${song.title}">
+        <button type="button" class="circle-btn move-down-btn" data-index="${order - 1}" aria-label="Bajar ${songTitle}">
           <span class="material-symbols-outlined">arrow_downward</span>
         </button>
-        <button type="button" class="circle-btn is-danger remove-setlist-btn" data-index="${order - 1}" aria-label="Quitar ${song.title}">
+        <button type="button" class="circle-btn is-danger remove-setlist-btn" data-index="${order - 1}" aria-label="Quitar ${songTitle}">
           <span class="material-symbols-outlined">close</span>
         </button>
       </div>
@@ -1697,6 +2208,9 @@
       : 'Agregar Canción al Repertorio';
     document.getElementById('btn-delete-song').hidden = !song;
     document.getElementById('btn-save-another').hidden = Boolean(song);
+    const reviewStatus = document.getElementById('editor-review-status');
+    reviewStatus.textContent = 'Pendiente de revisión. Guarda la canción cuando termines para quitar esta marca.';
+    reviewStatus.hidden = !song || !song.needsReview;
     document.querySelector('.editor-advanced').open = false;
 
     const scope = song ? getSongScope(song) : getCategoryScope(state.category);
@@ -2769,6 +3283,48 @@
       });
     }
 
+    document.getElementById('btn-song-bank').addEventListener('click', () => {
+      showSongBankActions();
+      setSongBankStatus('', 'normal');
+      document.getElementById('modal-song-bank').hidden = false;
+    });
+
+    document.getElementById('btn-export-song-bank').addEventListener('click', exportSongBank);
+    document.getElementById('btn-import-song-bank').addEventListener('click', () => {
+      document.getElementById('song-bank-file').click();
+    });
+
+    document.getElementById('song-bank-file').addEventListener('change', async (event) => {
+      const input = event.currentTarget;
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (!file) return;
+      if (!/\.txt$/i.test(file.name)) {
+        setSongBankStatus('Elige un archivo .txt en formato UTF-8.', 'error');
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        setSongBankStatus('El archivo supera el límite de 5 MB.', 'error');
+        return;
+      }
+
+      setSongBankStatus('Leyendo y validando el archivo…', 'normal');
+      try {
+        const content = await readSongBankFile(file);
+        const parsed = parseSongBankDocument(content);
+        renderSongBankPreview(parsed, file.name);
+      } catch (error) {
+        setSongBankStatus(`No se pudo leer el archivo: ${error.message}`, 'error');
+      }
+    });
+
+    document.getElementById('song-bank-update-matches').addEventListener('change', updateSongBankImportButton);
+    document.getElementById('btn-cancel-song-import').addEventListener('click', () => {
+      showSongBankActions();
+      setSongBankStatus('', 'normal');
+    });
+    document.getElementById('btn-confirm-song-import').addEventListener('click', importSongBank);
+
     document.getElementById('btn-create-setlist').addEventListener('click', () => {
       const defaultName = state.category === 'Misas' ? 'Misa nueva' : 'Set nuevo';
       const name = prompt('Nombre del set list:', defaultName);
@@ -3273,7 +3829,8 @@
 
         const existingSong = songs[index];
         const updatedSong = normalizeSong(Object.assign({}, existingSong, songData, {
-          meta: existingSong.meta || ''
+          meta: existingSong.meta || '',
+          needsReview: false
         }));
         songs[index] = updatedSong;
         if (existingSong.category !== updatedSong.category) {
