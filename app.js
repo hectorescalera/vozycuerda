@@ -3283,10 +3283,17 @@
       });
     }
 
-    document.getElementById('btn-song-bank').addEventListener('click', () => {
-      showSongBankActions();
-      setSongBankStatus('', 'normal');
-      document.getElementById('modal-song-bank').hidden = false;
+    ['btn-song-bank', 'btn-song-bank-editor'].forEach((buttonId) => {
+      document.getElementById(buttonId).addEventListener('click', () => {
+        showSongBankActions();
+        setSongBankStatus('', 'normal');
+        const songBankModal = document.getElementById('modal-song-bank');
+        songBankModal.classList.toggle(
+          'is-over-editor',
+          !document.getElementById('modal-editor').hidden
+        );
+        songBankModal.hidden = false;
+      });
     });
 
     document.getElementById('btn-export-song-bank').addEventListener('click', exportSongBank);
@@ -3720,6 +3727,9 @@
         } else {
           const modalId = btn.getAttribute('data-close-modal');
           document.getElementById(modalId).hidden = true;
+          if (modalId === 'modal-song-bank') {
+            document.getElementById(modalId).classList.remove('is-over-editor');
+          }
           if (modalId === 'modal-tuner') {
             stopReferenceTone();
             stopTuner('Micrófono detenido.');

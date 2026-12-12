@@ -1580,6 +1580,10 @@ html, body {
   background-color: rgba(0, 0, 0, 0.72);
 }
 
+.modal-backdrop.is-over-editor {
+  z-index: 60;
+}
+
 .modal-card {
   width: 100%;
   max-width: 480px;
@@ -1699,6 +1703,13 @@ html, body {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 12px;
+}
+
+.modal-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .setlist-settings-card {

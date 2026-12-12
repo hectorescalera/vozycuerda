@@ -587,9 +587,14 @@ Letra de ejemplo
     <div class="modal-card modal-wide modal-editor-split" role="dialog" aria-modal="true" aria-labelledby="editor-title">
       <div class="modal-head">
         <h2 id="editor-title" class="panel-title">Agregar Canción al Repertorio</h2>
-        <button type="button" class="close-modal" data-close-modal="modal-editor" aria-label="Cerrar">
-          <span class="material-symbols-outlined">close</span>
-        </button>
+        <div class="modal-head-actions">
+          <button id="btn-song-bank-editor" type="button" class="tiny-icon-btn" title="Importar o exportar canciones" aria-label="Importar o exportar canciones">
+            <span class="material-symbols-outlined" aria-hidden="true">library_music</span>
+          </button>
+          <button type="button" class="close-modal" data-close-modal="modal-editor" aria-label="Cerrar">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
       </div>
       <p id="editor-draft-status" class="editor-draft-status" aria-live="polite"></p>
       <p id="editor-review-status" class="review-status-note editor-review-status" hidden></p>
