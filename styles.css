@@ -1418,8 +1418,8 @@ html, body {
 }
 
 .chord-slot {
-  min-height: 22px;
-  line-height: 22px;
+  min-height: calc(var(--chord-size) + 5px);
+  line-height: calc(var(--chord-size) + 5px);
   font-family: var(--font-chord);
   font-size: var(--chord-size);
   font-weight: 700;
@@ -2502,7 +2502,7 @@ html, body {
   }
 
   .chord-row {
-    font-size: clamp(20px, 5.8vw, 28px);
+    font-size: var(--lyric-size);
   }
 
   .syllable-group {
@@ -2511,9 +2511,9 @@ html, body {
   }
 
   .chord-slot {
-    min-height: 20px;
-    line-height: 20px;
-    font-size: clamp(15px, 4.2vw, 19px);
+    min-height: calc(var(--chord-size) + 5px);
+    line-height: calc(var(--chord-size) + 5px);
+    font-size: var(--chord-size);
   }
 
   .lyric-slot {

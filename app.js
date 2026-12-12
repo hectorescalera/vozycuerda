@@ -237,6 +237,7 @@
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
       if (saved) {
         state = Object.assign({}, state, saved);
+        state.lyricSize = Math.max(16, Math.min(48, Number(state.lyricSize) || 28));
         if (!state.setlistsByCategory || typeof state.setlistsByCategory !== 'object') {
           state.setlistsByCategory = {
             'Misas': Array.isArray(saved.setlistIds) ? saved.setlistIds : [],
@@ -744,6 +745,20 @@
   function renderStage() {
     const song = songs.find((s) => s.id === state.currentSongId) || songs[0];
     const editButton = document.getElementById('btn-edit-stage-song');
+    const fontDown = document.getElementById('font-down');
+    const fontUp = document.getElementById('font-up');
+    state.lyricSize = Math.max(16, Math.min(48, state.lyricSize));
+
+    if (fontDown) {
+      fontDown.disabled = state.lyricSize <= 16;
+      fontDown.title = `Reducir letra (${state.lyricSize}px)`;
+      fontDown.setAttribute('aria-label', `Reducir letra, tamaño actual ${state.lyricSize} píxeles`);
+    }
+    if (fontUp) {
+      fontUp.disabled = state.lyricSize >= 48;
+      fontUp.title = `Aumentar letra (${state.lyricSize}px)`;
+      fontUp.setAttribute('aria-label', `Aumentar letra, tamaño actual ${state.lyricSize} píxeles`);
+    }
     if (!song) {
       document.getElementById('song-title').textContent = 'Sin canciones';
       document.getElementById('song-meta').textContent = '';
@@ -3012,13 +3027,13 @@
     });
 
     document.getElementById('font-down').addEventListener('click', () => {
-      state.lyricSize = Math.max(20, state.lyricSize - 2);
+      state.lyricSize = Math.max(16, state.lyricSize - 2);
       renderStage();
       saveState();
     });
 
     document.getElementById('font-up').addEventListener('click', () => {
-      state.lyricSize = Math.min(40, state.lyricSize + 2);
+      state.lyricSize = Math.min(48, state.lyricSize + 2);
       renderStage();
       saveState();
     });
