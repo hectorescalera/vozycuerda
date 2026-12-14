@@ -585,7 +585,9 @@
       normalized = 'maj' + normalized.slice(1);
     }
 
-    return /^(?:(?:m|maj|sus|dim|aug|add)?(?:\d+)?(?:[b#]\d+)?(?:sus[24]|add\d+)?)?$/i.test(normalized)
+    const supportedSuffix = /^(?:(?:m|maj|sus|dim|aug|add)?(?:\d+)?(?:[b#]\d+)?(?:sus[24]|add\d+)?)?$/i.test(normalized)
+      || /^\d+maj$/i.test(normalized);
+    return supportedSuffix
       ? normalized
       : null;
   }
@@ -1239,7 +1241,7 @@
 
     convertButton.hidden = false;
     help.textContent = isConvertMode
-      ? 'Pega los acordes encima de cada línea de letra. Al convertir, se avisará si alguna línea queda sin interpretar.'
+      ? 'Pega los acordes encima de cada línea de letra (por ejemplo, D9, Cmaj7 o C7maj). Al convertir, se avisará si alguna línea queda sin interpretar.'
       : 'Pega ChordPro o usa la conversión para acomodar líneas de acordes encima de la letra.';
     textareaLabel.textContent = isConvertMode
       ? 'Acordes en una línea y letra debajo'
