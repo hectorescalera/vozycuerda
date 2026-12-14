@@ -45,6 +45,9 @@
   const RELIGIOUS_GENERAL_MOMENT = 'Religioso general';
   const SEASONS = ['Adviento', 'Tiempo de Navidad', 'Cuaresma', 'Triduo Pascual', 'Tiempo de Pascua', 'Tiempo ordinario'];
   const SCROLL_STEPS = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.5];
+  const APP_VIEW_STATE_KEY = 'vozycuerdaAppView';
+  const APP_VIEW_DEPTH_STATE_KEY = 'vozycuerdaAppViewDepth';
+  const APP_VIEW_IDS = new Set(['view-lobby', 'view-repertoire', 'view-stage']);
 
   let songs = Array.isArray(window.INITIAL_SONGS) ? window.INITIAL_SONGS.slice() : [];
   let savedSetlists = [];
@@ -79,7 +82,7 @@
       'Eventos': []
     }
   };
-  let activeMobilePanel = 'setlist';
+  let activeMobilePanel = 'catalog';
 
   function isReligiousGeneralCategory(category) {
     return category === 'Religioso' || category === RELIGIOUS_GENERAL_CATEGORY;
@@ -387,15 +390,83 @@
     )) || null;
   }
 
-  function showView(viewId) {
+  function getActiveViewId() {
+    const activeView = document.querySelector('.view.is-active');
+    return activeView ? activeView.id : null;
+  }
+
+  function setAppViewHistoryState(viewId, action, depth) {
+    const currentState = window.history.state;
+    const nextState = currentState && typeof currentState === 'object'
+      ? Object.assign({}, currentState)
+      : {};
+    const currentDepth = Number.isInteger(nextState[APP_VIEW_DEPTH_STATE_KEY])
+      ? nextState[APP_VIEW_DEPTH_STATE_KEY]
+      : 0;
+    nextState[APP_VIEW_STATE_KEY] = viewId;
+    nextState[APP_VIEW_DEPTH_STATE_KEY] = Number.isInteger(depth)
+      ? depth
+      : action === 'push'
+        ? currentDepth + 1
+        : currentDepth;
+
+    if (action === 'push') {
+      window.history.pushState(nextState, '', location.href);
+    } else {
+      window.history.replaceState(nextState, '', location.href);
+    }
+  }
+
+  function closeTopmostOverlayForBack() {
+    const openModals = Array.from(document.querySelectorAll('.modal-backdrop'))
+      .filter((modal) => !modal.hidden);
+    const modal = openModals.find((candidate) => candidate.classList.contains('is-over-editor'))
+      || openModals[openModals.length - 1];
+    if (modal) {
+      const closeButton = modal.querySelector('[data-close-modal]');
+      if (!closeButton) return false;
+      closeButton.click();
+      return true;
+    }
+
+    const repertoireView = document.getElementById('view-repertoire');
+    if (repertoireView && repertoireView.classList.contains('is-song-picker-open')) {
+      closeSongPicker();
+      return true;
+    }
+    return false;
+  }
+
+  function handleAppPopState(event) {
+    const currentViewId = getActiveViewId();
+    if (closeTopmostOverlayForBack()) {
+      if (currentViewId) setAppViewHistoryState(currentViewId, 'push');
+      return;
+    }
+
+    const previousViewId = event.state && event.state[APP_VIEW_STATE_KEY];
+    if (APP_VIEW_IDS.has(previousViewId)) showView(previousViewId, false);
+  }
+
+  function initializeAppViewHistory() {
+    setAppViewHistoryState(getActiveViewId() || 'view-lobby', 'replace', 0);
+    window.addEventListener('popstate', handleAppPopState);
+  }
+
+  function showView(viewId, historyMode) {
+    const target = document.getElementById(viewId);
+    if (!target || !target.classList.contains('view')) return;
+    if (getActiveViewId() !== viewId && historyMode !== false) {
+      setAppViewHistoryState(viewId, historyMode === 'replace' ? 'replace' : 'push');
+    }
+
     const stageView = document.getElementById('view-stage');
     if (viewId !== 'view-stage' && stageView && stageView.classList.contains('is-active')) {
       stopScrolling();
     }
     if (viewId !== 'view-repertoire') closeSongPicker();
     document.querySelectorAll('.view').forEach((v) => v.classList.remove('is-active'));
-    const target = document.getElementById(viewId);
-    if (target) target.classList.add('is-active');
+    target.classList.add('is-active');
     window.scrollTo(0, 0);
     if (window.OfflineSync) window.OfflineSync.refreshIfStale();
   }
@@ -593,8 +664,14 @@
     let lastPosition = 0;
 
     chords.forEach(({ position, chord }) => {
-      const insertAt = Math.max(lastPosition, Math.min(position, lyricLine.length));
-      result += lyricLine.slice(lastPosition, insertAt) + `[${chord}]`;
+      const insertAt = Math.max(lastPosition, position);
+      const lyricStart = Math.min(lastPosition, lyricLine.length);
+      const lyricEnd = Math.min(insertAt, lyricLine.length);
+      result += lyricLine.slice(lyricStart, lyricEnd);
+      if (insertAt > lyricLine.length) {
+        result += ' '.repeat(insertAt - Math.max(lastPosition, lyricLine.length));
+      }
+      result += `[${chord}]`;
       lastPosition = insertAt;
     });
 
@@ -1620,6 +1697,7 @@
     if (route.type === 'song') {
       const song = songs.find((candidate) => candidate.id === route.id);
       if (!song) return false;
+      showView('view-repertoire');
       openSongInStage(song.id, songs.map((candidate) => candidate.id), 'catalog');
       return true;
     }
@@ -3193,7 +3271,17 @@
       setActiveMobilePanel(stageReturnPanel);
       renderCatalog();
       renderSetlist();
-      showView('view-repertoire');
+      const currentHistoryState = window.history.state;
+      if (
+        currentHistoryState &&
+        currentHistoryState[APP_VIEW_STATE_KEY] === 'view-stage' &&
+        Number.isInteger(currentHistoryState[APP_VIEW_DEPTH_STATE_KEY]) &&
+        currentHistoryState[APP_VIEW_DEPTH_STATE_KEY] > 0
+      ) {
+        window.history.back();
+      } else {
+        showView('view-repertoire', 'replace');
+      }
     });
 
     document.getElementById('mode-solista').addEventListener('click', () => {
@@ -3233,7 +3321,7 @@
           state.category = card.getAttribute('data-open-category');
         }
         state.currentSetlistId = null;
-        setActiveMobilePanel(state.category === 'Eventos' ? 'catalog' : 'setlist');
+        setActiveMobilePanel('catalog');
         syncTabs();
         renderCatalog();
         renderSetlist();
@@ -3247,7 +3335,7 @@
         state.catalogScope = 'category';
         state.category = tab.getAttribute('data-category');
         state.currentSetlistId = null;
-        setActiveMobilePanel(state.category === 'Eventos' ? 'catalog' : 'setlist');
+        setActiveMobilePanel('catalog');
         syncTabs();
         renderCatalog();
         renderSetlist();
@@ -3957,6 +4045,7 @@
   renderSetlist();
   renderStage();
   bindEvents();
+  initializeAppViewHistory();
   initializeWelcomeName();
   window.OfflineSync.start({
     getCollections: () => ({ songs, setlists: savedSetlists }),

@@ -139,10 +139,14 @@ html, body {
 
 .brand-title {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: clamp(36px, 4.5vw, 46px);
-  font-weight: 400;
-  line-height: 1.15;
+  width: min(100%, 640px);
+}
+
+.brand-logo {
+  display: block;
+  width: 100%;
+  max-height: 22vh;
+  object-fit: contain;
 }
 
 .welcome-text {
@@ -2242,10 +2246,6 @@ html, body {
   .dock-inner {
     flex-wrap: wrap;
     justify-content: center;
-  }
-
-  .brand-title {
-    font-size: 30px;
   }
 }
 

@@ -28,7 +28,7 @@
       <span class="material-symbols-outlined" data-sync-icon aria-hidden="true">cloud_sync</span>
     </button>
     <header class="lobby-header">
-      <h1 class="brand-title">Voz y Cuerdas</h1>
+      <h1 class="brand-title"><img class="brand-logo" src="./brand-logo.png" alt="Voz y Cuerdas"></h1>
       <button id="lobby-welcome" type="button" class="welcome-text welcome-name-button"
         aria-label="Cambiar nombre de usuario" title="Toca para cambiar tu nombre">
         <span id="lobby-welcome-label">Bienvenido</span>
@@ -143,11 +143,11 @@
     </div>
 
     <div class="mobile-panel-switch" role="tablist" aria-label="Secciones de repertorio">
-      <button type="button" class="mobile-panel-tab" role="tab" data-mobile-panel="catalog" aria-controls="catalog-panel" aria-selected="false">Música</button>
-      <button type="button" class="mobile-panel-tab is-active" role="tab" data-mobile-panel="setlist" aria-controls="setlist-panel" aria-selected="true">Set list</button>
+      <button type="button" class="mobile-panel-tab is-active" role="tab" data-mobile-panel="catalog" aria-controls="catalog-panel" aria-selected="true">Música</button>
+      <button type="button" class="mobile-panel-tab" role="tab" data-mobile-panel="setlist" aria-controls="setlist-panel" aria-selected="false">Set list</button>
     </div>
 
-    <main class="repertoire-grid" data-mobile-panel="setlist" data-setlist-detail="false">
+    <main class="repertoire-grid" data-mobile-panel="catalog" data-setlist-detail="false">
       <section id="catalog-panel" class="catalog-panel" aria-label="Catálogo General">
         <div class="panel-header">
           <div>

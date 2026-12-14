@@ -1,8 +1,9 @@
-const CACHE_NAME = 'trio-legarbo-pwa-v21';
+const CACHE_NAME = 'trio-legarbo-pwa-v23';
 const APP_ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './brand-logo.png',
   './Songs.js',
   './supabase-config.js',
   './offline-sync.js',
