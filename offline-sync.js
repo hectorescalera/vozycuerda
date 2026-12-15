@@ -897,20 +897,31 @@
       const local = hooks.getCollections();
       capture(local.songs, local.setlists);
     }
-    try {
-      if (isConfigured() && location.hash) await handleAuthCallback();
-      if (isConfigured() && navigator.onLine) await syncNow();
-      else renderStatus();
-    } catch (error) {
+
+    const authTask = isConfigured() && location.hash
+      ? handleAuthCallback()
+      : Promise.resolve();
+    const reportStartupError = (error) => {
       const offline = !navigator.onLine;
       setStatus(
         offline ? 'Sin conexión · los cambios quedan guardados localmente' : `Sincronización pendiente: ${authErrorMessage(error)}`,
         offline ? 'offline' : 'error'
       );
+    };
+    const syncWhenOnline = () => authTask
+      .then(() => syncNow())
+      .catch((error) => setStatus(`No se pudo sincronizar: ${authErrorMessage(error)}`, 'error'));
+
+    window.addEventListener('online', syncWhenOnline);
+    if (isConfigured() && navigator.onLine) {
+      authTask
+        .then(() => syncNow())
+        .catch(reportStartupError);
+    } else {
+      renderStatus();
+      authTask.catch(reportStartupError);
     }
-    window.addEventListener('online', () => {
-      syncNow().catch((error) => setStatus(`No se pudo sincronizar: ${authErrorMessage(error)}`, 'error'));
-    });
+
     window.addEventListener('offline', renderStatus);
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) refreshIfStale();
