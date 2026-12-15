@@ -1065,6 +1065,52 @@ html, body {
   padding-right: 4px;
 }
 
+@media (min-width: 701px) {
+  .repertoire-screen.is-active {
+    height: 100vh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .repertoire-screen > .top-bar,
+  .repertoire-screen > .filter-bar,
+  .repertoire-screen > .mobile-panel-switch {
+    flex: 0 0 auto;
+  }
+
+  .repertoire-screen .repertoire-grid {
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+    overflow: hidden;
+  }
+
+  .repertoire-screen .catalog-panel {
+    height: 100%;
+    min-height: 0;
+    max-height: none;
+    overflow: hidden;
+  }
+
+  .repertoire-screen .catalog-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .repertoire-screen .setlist-panel {
+    min-height: 0;
+    max-height: none;
+    overflow: hidden;
+  }
+
+  .repertoire-screen .setlist-body {
+    min-height: 0;
+    overflow: hidden;
+  }
+}
+
 .setlist-groups {
   display: flex;
   flex-direction: column;
