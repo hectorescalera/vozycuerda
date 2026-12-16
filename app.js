@@ -769,8 +769,84 @@
     return song.portableId || song.id;
   }
 
+  function parseSimpleSongBankDocument(lines) {
+    const entries = [];
+    const fileErrors = [];
+    let blockLines = [];
+    let pendingBlankLines = 0;
+
+    const addEntry = () => {
+      const block = blockLines.join('\n').trim();
+      blockLines = [];
+      pendingBlankLines = 0;
+      if (!block) return;
+
+      const blockContent = block.split('\n');
+      const title = blockContent.shift().trim();
+      const lyrics = blockContent.join('\n').trim();
+      const errors = [];
+      const warnings = [
+        'Se asignaron tono C y categoría Eventos como valores provisionales; edita la canción para completar sus datos.'
+      ];
+
+      if (!title) errors.push('Falta el título.');
+      if (!lyrics) errors.push('Falta la letra después del título.');
+
+      const conversion = convertChordLinesToChordPro(lyrics);
+      warnings.push(...conversion.warnings);
+      entries.push({
+        title: title || `Canción ${entries.length + 1}`,
+        errors,
+        warnings,
+        song: errors.length ? null : {
+          title,
+          category: 'Eventos',
+          repertoireType: 'secular',
+          genre: 'Otro',
+          moment: '',
+          baseKey: 'C',
+          artist: '',
+          capo: 0,
+          notes: '',
+          chordPro: conversion.text,
+          lyricsInputMode: 'convert',
+          lyricsSource: lyrics,
+          portableId: '',
+          needsReview: true
+        }
+      });
+    };
+
+    lines.forEach((line) => {
+      if (!line.trim()) {
+        if (blockLines.length) {
+          pendingBlankLines += 1;
+          if (pendingBlankLines >= 5) addEntry();
+        }
+        return;
+      }
+
+      if (pendingBlankLines) {
+        blockLines.push(...Array(pendingBlankLines).fill(''));
+        pendingBlankLines = 0;
+      }
+      blockLines.push(line);
+    });
+    addEntry();
+
+    if (!entries.length) {
+      fileErrors.push('El archivo no contiene canciones. Escribe el título en una línea y la letra debajo.');
+    }
+    return { entries, fileErrors };
+  }
+
   function parseSongBankDocument(source) {
     const lines = String(source || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+    const hasSongMarkers = lines.some((line) => (
+      /^===\s*(?:CANCI[ÓO]N|FIN\s+CANCI[ÓO]N)\s*===$/i.test(line.trim())
+    ));
+    if (!hasSongMarkers) return parseSimpleSongBankDocument(lines);
+
     const entries = [];
     const fileErrors = [];
     const beginMarker = /^===\s*CANCI[ÓO]N\s*===$/i;

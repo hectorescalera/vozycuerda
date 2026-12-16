@@ -363,8 +363,24 @@
         <ul id="song-bank-preview-list" class="song-bank-preview-list"></ul>
       </div>
       <details class="song-bank-format">
-        <summary>Formato del archivo</summary>
-        <pre>=== CANCIÓN ===
+        <summary>Cómo preparar el archivo</summary>
+        <span class="panel-subtitle">Formato sencillo: pon el título en la primera línea, después los acordes y la letra. Separa cada canción con al menos 5 líneas vacías. Al importar así, se asignan provisionalmente tono C y categoría Eventos; podrás corregirlos al editar la canción.</span>
+        <pre>A ESA MUJER
+Intro:
+Gm-C7-F-Bb-Gm-A7-Dm (x2)
+
+          Dm               D7   Gm
+Se ha quedado en mi pensamiento...
+
+
+
+
+
+CANTO A LA MADRE
+INTRO:A-A7-D-E7-A</pre>
+        <details>
+          <summary>Formato completo de exportación e importación</summary>
+          <pre>=== CANCIÓN ===
 ID:
 Título: Nombre de la canción
 Tono: G
@@ -376,8 +392,8 @@ Cejilla: 0
 G       D7      G
 Letra de ejemplo
 === FIN CANCIÓN ===</pre>
-        <span class="panel-subtitle">Una canción por bloque. Coloca los acordes encima de su línea de letra.</span>
-        <span class="panel-subtitle">La app agrega un ID al exportar. Consérvalo para actualizar; bórralo al copiar un bloque para crear otra canción.</span>
+          <span class="panel-subtitle">Una canción por bloque. El ID que agrega la app al exportar permite reconocer la canción al volver a importar y actualizarla.</span>
+        </details>
       </details>
       <div id="song-bank-preview-actions" class="modal-actions song-bank-preview-actions" hidden>
         <button id="btn-cancel-song-import" type="button" class="sync-action-btn">Cancelar</button>
