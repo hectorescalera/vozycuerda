@@ -857,6 +857,10 @@ html, body {
   margin-top: 0;
 }
 
+.catalog-scope-note-compact {
+  display: none;
+}
+
 .catalog-card {
   position: relative;
   display: flex;
@@ -2655,6 +2659,14 @@ html, body {
 }
 
 @media (max-width: 700px) {
+  .catalog-scope-note-full {
+    display: none;
+  }
+
+  .catalog-scope-note-compact {
+    display: inline;
+  }
+
   .stage-screen .top-bar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;

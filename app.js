@@ -1511,11 +1511,18 @@
   function updateCatalogHeaderUI() {
     const titleEl = document.getElementById('catalog-panel-title');
     const noteEl = document.getElementById('catalog-scope-note');
+    const fullNoteEl = noteEl && noteEl.querySelector('.catalog-scope-note-full');
+    const compactNoteEl = noteEl && noteEl.querySelector('.catalog-scope-note-compact');
     const pillEl = document.getElementById('repertoire-pill-tag');
+    const setScopeNote = (fullText, compactText) => {
+      if (fullNoteEl) fullNoteEl.textContent = fullText;
+      else if (noteEl) noteEl.textContent = fullText;
+      if (compactNoteEl) compactNoteEl.textContent = compactText;
+    };
 
     if (state.catalogScope === 'all') {
       if (titleEl) titleEl.textContent = 'Repertorio General';
-      if (noteEl) noteEl.textContent = 'Mostrando temas religiosos y de eventos';
+      setScopeNote('Mostrando temas religiosos y de eventos', 'Religioso · Eventos');
       if (pillEl) pillEl.textContent = 'Repertorio General';
       return;
     }
@@ -1524,11 +1531,13 @@
     if (titleEl) {
       titleEl.textContent = activeScope === 'religioso' ? 'Catálogo Religioso' : 'Catálogo de Eventos';
     }
-    if (noteEl) {
-      noteEl.textContent = activeScope === 'religioso'
-        ? `Solo repertorio religioso para ${state.category}`
-        : 'Solo repertorio secular y de eventos (cafés, bodas, rancheras, trova y más)';
-    }
+    const fullNote = activeScope === 'religioso'
+      ? `Solo repertorio religioso para ${state.category}`
+      : 'Solo repertorio secular y de eventos (cafés, bodas, rancheras, trova y más)';
+    const compactNote = activeScope === 'religioso'
+      ? `Religioso · ${state.category === RELIGIOUS_GENERAL_CATEGORY ? 'General' : 'Misas'}`
+      : 'Eventos';
+    setScopeNote(fullNote, compactNote);
     if (pillEl) pillEl.textContent = state.category;
   }
 

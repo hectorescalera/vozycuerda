@@ -1,4 +1,4 @@
-const CACHE_NAME = 'trio-legarbo-pwa-v25';
+const CACHE_NAME = 'trio-legarbo-pwa-v26';
 const APP_ASSETS = [
   './',
   './index.html',
