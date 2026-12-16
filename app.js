@@ -581,11 +581,14 @@
     let normalized = suffix;
     if (/^(menor|minor|min)/i.test(normalized)) {
       normalized = normalized.replace(/^(menor|minor|min)/i, 'm');
+    } else if (/^\d+M$/.test(normalized)) {
+      normalized = 'maj' + normalized.slice(0, -1);
     } else if (/^M(?=\d|$)/.test(normalized)) {
       normalized = 'maj' + normalized.slice(1);
     }
 
-    const supportedSuffix = /^(?:(?:m|maj|sus|dim|aug|add)?(?:\d+)?(?:[b#]\d+)?(?:sus[24]|add\d+)?)?$/i.test(normalized)
+    normalized = normalized.replace(/\(([b#]\d+)\)/gi, '$1');
+    const supportedSuffix = /^(?:(?:m|maj|sus|dim|aug|add)?(?:\d+)?(?:[b#]\d+)?(?:sus[24]|add\d+)?(?:\/[b#]?\d+)?-?)?$/i.test(normalized)
       || /^\d+maj$/i.test(normalized);
     return supportedSuffix
       ? normalized
@@ -593,12 +596,20 @@
   }
 
   function normalizeChordToken(token) {
-    const cleanToken = token.replace(/^[|,]+|[|,]+$/g, '');
+    let cleanToken = token.replace(/^[|,]+|[|,]+$/g, '');
+    if (cleanToken.startsWith('(')) cleanToken = cleanToken.slice(1);
+    if (cleanToken.endsWith(')') && !cleanToken.includes('(')) {
+      cleanToken = cleanToken.slice(0, -1);
+    }
     if (!cleanToken) return null;
 
     const slashParts = cleanToken.split('/');
     if (slashParts.length > 2) return null;
     if (slashParts.length === 2) {
+      if (/^[b#]?\d+$/i.test(slashParts[1])) {
+        const chord = normalizeChordToken(slashParts[0]);
+        return chord ? `${chord}/${slashParts[1]}` : null;
+      }
       const chord = normalizeChordToken(slashParts[0]);
       const bass = normalizeChordToken(slashParts[1]);
       if (!chord || !bass || !/^[A-G](?:#|b)?$/.test(bass)) return null;
@@ -645,7 +656,7 @@
     let match;
 
     while ((match = tokenRegex.exec(line)) !== null) {
-      if (/^[|,]+$/.test(match[0])) continue;
+      if (/^[|,()]+$/.test(match[0])) continue;
       const chord = normalizeChordToken(match[0]);
       if (!chord) return null;
       tokens.push({ position: match.index, chord });
@@ -657,7 +668,7 @@
   function looksLikeChordLine(line) {
     const tokens = line.trim().split(/\s+/).filter(Boolean);
     return tokens.length > 0 && tokens.every((token) => (
-      /^[|,]+$/.test(token) || normalizeChordToken(token) !== null
+      /^[|,()]+$/.test(token) || normalizeChordToken(token) !== null
     ));
   }
 
@@ -705,7 +716,7 @@
   }
 
   function convertChordLinesToChordPro(text) {
-    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    const lines = text.replace(/\u200B/g, '').replace(/\r\n/g, '\n').split('\n');
     const convertedLines = [];
     const warnings = [];
     const output = [];
@@ -841,7 +852,11 @@
   }
 
   function parseSongBankDocument(source) {
-    const lines = String(source || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+    const lines = String(source || '')
+      .replace(/^\uFEFF/, '')
+      .replace(/\u200B/g, '')
+      .replace(/\r\n?/g, '\n')
+      .split('\n');
     const hasSongMarkers = lines.some((line) => (
       /^===\s*(?:CANCI[ÓO]N|FIN\s+CANCI[ÓO]N)\s*===$/i.test(line.trim())
     ));
@@ -1548,6 +1563,13 @@
     filterSelect.value = state.genreFilter;
   }
 
+  function getCatalogTitleLetter(title) {
+    const initial = String(title || '').replace(/\u200B/g, '').trim().charAt(0).toLocaleUpperCase('es');
+    if (initial === 'Ñ') return 'Ñ';
+    const normalized = initial.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    return /^[A-Z]$/.test(normalized) ? normalized : '#';
+  }
+
   function renderCatalog() {
     updateCatalogHeaderUI();
     syncCatalogGenreFilter();
@@ -1575,6 +1597,8 @@
         const gA = (a.genre || a.category || '').localeCompare(b.genre || b.category || '', 'es');
         return gA !== 0 ? gA : a.title.localeCompare(b.title, 'es');
       }
+      const letterOrder = getCatalogTitleLetter(a.title).localeCompare(getCatalogTitleLetter(b.title), 'es');
+      if (letterOrder !== 0) return letterOrder;
       return a.title.localeCompare(b.title, 'es');
     });
     catalogSongIds = filtered.map((song) => song.id);
@@ -1598,7 +1622,20 @@
       return;
     }
 
+    let previousLetter = '';
     filtered.forEach((song) => {
+      if (state.sortBy === 'name') {
+        const letter = getCatalogTitleLetter(song.title);
+        if (letter !== previousLetter) {
+          const heading = document.createElement('h3');
+          heading.className = 'catalog-letter-heading';
+          heading.textContent = letter;
+          if (letter === '#') heading.setAttribute('aria-label', 'Otros títulos');
+          list.appendChild(heading);
+          previousLetter = letter;
+        }
+      }
+
       const card = document.createElement('article');
       card.className = 'catalog-card';
       const cardMeta = escapeHtml([song.genre, song.meta].filter(Boolean).join(' · '));

@@ -843,6 +843,20 @@ html, body {
   gap: 8px;
 }
 
+.catalog-letter-heading {
+  margin: 10px 0 0;
+  padding: 3px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--gold);
+  font-family: var(--font-chord);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.catalog-letter-heading:first-child {
+  margin-top: 0;
+}
+
 .catalog-card {
   position: relative;
   display: flex;
