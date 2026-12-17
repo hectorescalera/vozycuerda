@@ -12,7 +12,8 @@
     'vino-y-pan',
     'pescador-de-hombres',
     'alma-misionera',
-    'contigo-aprendi'
+    'contigo-aprendi',
+    '40-y-20-4793'
   ]);
   const RETIRED_SETLIST_IDS = new Set([
     'set-Misas-1796874421605',
@@ -1885,7 +1886,9 @@
   }
 
   function applySyncedCollections(collections) {
-    songs = collections.songs.map(normalizeSong);
+    songs = collections.songs
+      .filter((song) => !RETIRED_SONG_IDS.has(song.id))
+      .map(normalizeSong);
     savedSetlists = collections.setlists
       .filter((setlist) => setlist && setlist.id)
       .map(normalizeSetlist);

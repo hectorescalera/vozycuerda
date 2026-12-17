@@ -489,6 +489,7 @@
         return;
       }
       local.owner_id = remote.owner_id;
+      if (local.deleted_at && !remote.deleted_at && !local.synced) return;
       const localTime = Date.parse(local.updated_at) || 0;
       const remoteTime = Date.parse(remote.updated_at) || 0;
       if (remoteTime > localTime) {
