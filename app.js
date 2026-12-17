@@ -45,6 +45,9 @@
   const RELIGIOUS_GENERAL_MOMENT = 'Religioso general';
   const SEASONS = ['Adviento', 'Tiempo de Navidad', 'Cuaresma', 'Triduo Pascual', 'Tiempo de Pascua', 'Tiempo ordinario'];
   const SCROLL_STEPS = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.5];
+  const TUNER_TUNE_IN_CENTS = 6;
+  const TUNER_TUNE_OUT_CENTS = 12;
+  const TUNER_TUNE_HOLD_MS = 2000;
   const APP_VIEW_STATE_KEY = 'vozycuerdaAppView';
   const APP_VIEW_DEPTH_STATE_KEY = 'vozycuerdaAppViewDepth';
   const APP_VIEW_IDS = new Set(['view-lobby', 'view-repertoire', 'view-stage']);
@@ -226,6 +229,7 @@
   let tunerMidiHistory = [];
   let tunerSmoothedMidi = null;
   let tunerIsTuned = false;
+  let tunerTunedAt = 0;
   let tunerTuneInFrames = 0;
   let tunerTuneOutFrames = 0;
   let tunerNoSignalFrames = 0;
@@ -2015,8 +2019,19 @@
       openButton.setAttribute('data-open-saved-setlist', setlist.id);
       const info = document.createElement('span');
       info.className = 'saved-setlist-info';
+      const nameRow = document.createElement('span');
+      nameRow.className = 'saved-setlist-name-row';
+      const typeIcon = document.createElement('span');
+      typeIcon.className = 'material-symbols-outlined saved-setlist-type-icon';
+      typeIcon.setAttribute('aria-hidden', 'true');
+      typeIcon.textContent = setlist.category === 'Misas'
+        ? 'church'
+        : isReligiousCategory(setlist.category)
+          ? 'spa'
+          : 'music_note';
       const name = document.createElement('strong');
       name.textContent = setlist.name;
+      nameRow.append(typeIcon, name);
       const summary = document.createElement('small');
       const songCount = Array.isArray(setlist.songIds) ? setlist.songIds.length : 0;
       const setlistType = setlist.category === 'Misas'
@@ -2025,7 +2040,7 @@
           ? 'Religioso general'
           : 'Cancionero';
       summary.textContent = `${songCount} ${setlist.category === 'Misas' ? 'cantos' : 'canciones'} · ${setlistType}`;
-      info.append(name, summary);
+      info.append(nameRow, summary);
 
       const icon = document.createElement('span');
       icon.className = 'material-symbols-outlined';
@@ -2998,6 +3013,7 @@
     tunerMidiHistory = [];
     tunerSmoothedMidi = null;
     tunerIsTuned = false;
+    tunerTunedAt = 0;
     tunerTuneInFrames = 0;
     tunerTuneOutFrames = 0;
     tunerNoSignalFrames = 0;
@@ -3038,17 +3054,20 @@
     const midiNote = Math.round(tunerSmoothedMidi);
     const cents = Math.round((tunerSmoothedMidi - midiNote) * 100);
     const absoluteCents = Math.abs(cents);
+    const now = performance.now();
     if (tunerIsTuned) {
-      tunerTuneOutFrames = absoluteCents > 10 ? tunerTuneOutFrames + 1 : 0;
-      if (tunerTuneOutFrames >= 3) {
+      tunerTuneOutFrames = absoluteCents > TUNER_TUNE_OUT_CENTS ? tunerTuneOutFrames + 1 : 0;
+      if (tunerTuneOutFrames >= 3 && now - tunerTunedAt >= TUNER_TUNE_HOLD_MS) {
         tunerIsTuned = false;
+        tunerTunedAt = 0;
         tunerTuneInFrames = 0;
         tunerTuneOutFrames = 0;
       }
     } else {
-      tunerTuneInFrames = absoluteCents <= 5 ? tunerTuneInFrames + 1 : 0;
+      tunerTuneInFrames = absoluteCents <= TUNER_TUNE_IN_CENTS ? tunerTuneInFrames + 1 : 0;
       if (tunerTuneInFrames >= 3) {
         tunerIsTuned = true;
+        tunerTunedAt = now;
         tunerTuneOutFrames = 0;
       }
     }
@@ -3059,7 +3078,7 @@
       ? 'Afinada'
       : `${Math.abs(cents)} cents ${cents > 0 ? 'alta' : 'baja'}`;
     const guidance = tunerIsTuned
-      ? '¡En tono! El verde se mantiene hasta salir de ±10 cents.'
+      ? '¡En tono! Verde por al menos 2 s; luego se apaga al salir de ±12 cents.'
       : absoluteCents <= 12
         ? 'Muy cerca; ajusta despacio.'
       : cents < 0

@@ -173,7 +173,7 @@
         pending ? 'pending' : 'offline'
       );
     } else if (!navigator.onLine) {
-      setStatus(`Sin conexión · ${pending} cambio(s) pendiente(s)`, 'offline');
+      setStatus(offlineStatusMessage(), 'offline');
     } else if (pending && !session) {
       setStatus(`Guardado local · ${pending} pendiente(s); inicia sesión para publicar`, 'pending');
     } else if (pending) {
@@ -205,6 +205,27 @@
       if (toast) toast.hidden = true;
       renderStatus();
     }, 5000);
+  }
+
+  function isNetworkUnavailable(error) {
+    const message = String(error && error.message ? error.message : error);
+    return !navigator.onLine
+      || /failed to fetch|networkerror|network request failed|load failed|fetch failed/i.test(message);
+  }
+
+  function offlineStatusMessage() {
+    const pending = pendingCount();
+    return pending
+      ? `Sin conexión · usando datos guardados · ${pending} cambio(s) pendiente(s)`
+      : 'Sin conexión · usando datos guardados';
+  }
+
+  function reportSyncFailure(error, context) {
+    if (isNetworkUnavailable(error)) {
+      setStatus(offlineStatusMessage(), 'offline');
+      return;
+    }
+    setStatus(`${context}: ${authErrorMessage(error)}`, 'error');
   }
 
   function updateAuthButtons() {
@@ -596,7 +617,7 @@
       return Promise.resolve(false);
     }
     if (!navigator.onLine) {
-      showMessage('Sin conexión. Los cambios siguen guardados localmente.', 'offline');
+      showMessage(offlineStatusMessage(), 'offline');
       return Promise.resolve(false);
     }
     if (syncTask) return syncTask;
@@ -606,11 +627,7 @@
     }
     syncTask = performSync()
       .catch((error) => {
-        const offline = !navigator.onLine;
-        setStatus(
-          offline ? 'Sin conexión · los cambios quedan guardados localmente' : `No se pudo sincronizar: ${authErrorMessage(error)}`,
-          offline ? 'offline' : 'error'
-        );
+        reportSyncFailure(error, 'No se pudo sincronizar');
         throw error;
       })
       .finally(() => {
@@ -624,7 +641,7 @@
       return Promise.resolve(false);
     }
     return syncNow().catch((error) => {
-      setStatus(`No se pudo actualizar desde Supabase: ${authErrorMessage(error)}`, 'error');
+      reportSyncFailure(error, 'No se pudo actualizar desde Supabase');
       return false;
     });
   }
@@ -633,7 +650,7 @@
     if (!isConfigured() || !navigator.onLine) return;
     if (syncTimer) window.clearTimeout(syncTimer);
     syncTimer = window.setTimeout(() => {
-      syncNow().catch((error) => setStatus(`No se pudo sincronizar: ${authErrorMessage(error)}`, 'error'));
+      syncNow().catch((error) => reportSyncFailure(error, 'No se pudo sincronizar'));
     }, 500);
   }
 
@@ -674,7 +691,7 @@
     const authModal = document.getElementById('modal-auth');
     if (authModal) authModal.hidden = true;
     showMessage(`Sesión iniciada${session.user && session.user.email ? `: ${session.user.email}` : ''}.`, 'synced');
-    syncNow().catch((error) => setStatus(`No se pudo sincronizar: ${authErrorMessage(error)}`, 'error'));
+    syncNow().catch((error) => reportSyncFailure(error, 'No se pudo sincronizar'));
   }
 
   async function changePassword(password) {
@@ -782,7 +799,7 @@
       if (syncButton) {
         syncButton.disabled = true;
         syncNow()
-          .catch((error) => setStatus(`No se pudo sincronizar: ${authErrorMessage(error)}`, 'error'))
+          .catch((error) => reportSyncFailure(error, 'No se pudo sincronizar'))
           .finally(() => { syncButton.disabled = false; });
         return;
       }
@@ -902,15 +919,11 @@
       ? handleAuthCallback()
       : Promise.resolve();
     const reportStartupError = (error) => {
-      const offline = !navigator.onLine;
-      setStatus(
-        offline ? 'Sin conexión · los cambios quedan guardados localmente' : `Sincronización pendiente: ${authErrorMessage(error)}`,
-        offline ? 'offline' : 'error'
-      );
+      reportSyncFailure(error, 'Sincronización pendiente');
     };
     const syncWhenOnline = () => authTask
       .then(() => syncNow())
-      .catch((error) => setStatus(`No se pudo sincronizar: ${authErrorMessage(error)}`, 'error'));
+      .catch((error) => reportSyncFailure(error, 'No se pudo sincronizar'));
 
     window.addEventListener('online', syncWhenOnline);
     if (isConfigured() && navigator.onLine) {
