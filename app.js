@@ -61,10 +61,12 @@
   let editorDraftTimer = null;
   let editorDraftReadError = false;
   let pendingSongBankImport = null;
+  let pendingSongForNewSetlistId = null;
 
   let state = {
     mode: 'trio',
-    category: 'Misas',
+    category: 'Religioso',
+    showReligiousCard: true,
     catalogScope: 'category',
     sortBy: 'name',
     search: '',
@@ -86,6 +88,10 @@
 
   function isReligiousGeneralCategory(category) {
     return category === 'Religioso' || category === RELIGIOUS_GENERAL_CATEGORY;
+  }
+
+  function isReligiousCategory(category) {
+    return category === 'Misas' || isReligiousGeneralCategory(category);
   }
 
   function getSongScope(song) {
@@ -125,7 +131,7 @@
   }
 
   function getCategoryScope(category) {
-    return category === 'Misas' || isReligiousGeneralCategory(category) ? 'religioso' : 'secular';
+    return isReligiousCategory(category) ? 'religioso' : 'secular';
   }
 
   function getEventCategories(items) {
@@ -284,12 +290,13 @@
         : legacyList;
       delete state.setlistsByCategory.Religioso;
     }
-    if (state.category === 'Religioso') state.category = RELIGIOUS_GENERAL_CATEGORY;
     savedSetlists = savedSetlists.map((preset) => normalizeSetlist(
       preset.category === 'Religioso'
         ? Object.assign({}, preset, { category: RELIGIOUS_GENERAL_CATEGORY })
         : preset
     ));
+    const activeSetlist = savedSetlists.find((setlist) => setlist.id === state.currentSetlistId);
+    if (activeSetlist) state.category = activeSetlist.category;
     songs = songs.map(normalizeSong);
     sanitizeSetlistsByScope();
     removeRetiredSongs();
@@ -342,9 +349,12 @@
     });
 
     if (!songs.some((song) => song.id === state.currentSongId)) {
-      const fallbackSong = songs.find((song) => song.category === state.category) || songs[0] || null;
+      const fallbackSong = songs.find((song) => (
+        song.category === state.category ||
+        (state.category === 'Religioso' && getSongScope(song) === 'religioso')
+      )) || songs[0] || null;
       state.currentSongId = fallbackSong ? fallbackSong.id : null;
-      if (fallbackSong) state.category = fallbackSong.category;
+      if (fallbackSong && state.category !== 'Religioso') state.category = fallbackSong.category;
       changed = true;
     }
     if (changed) saveState();
@@ -797,7 +807,7 @@
       const lyrics = blockContent.join('\n').trim();
       const errors = [];
       const warnings = [
-        'Se asignaron tono C y categoría Eventos como valores provisionales; edita la canción para completar sus datos.'
+        'Se asignaron tono C y categoría Cancionero como valores provisionales; edita la canción para completar sus datos.'
       ];
 
       if (!title) errors.push('Falta el título.');
@@ -952,7 +962,7 @@
         ? 'Misas'
         : ['religioso', 'religioso/gral', 'religioso general'].includes(categoryValue)
           ? RELIGIOUS_GENERAL_CATEGORY
-          : ['evento', 'eventos'].includes(categoryValue)
+          : ['evento', 'eventos', 'cancionero'].includes(categoryValue)
             ? 'Eventos'
             : '';
       const baseKey = String(metadata.baseKey || '').trim();
@@ -1033,12 +1043,13 @@
       const lyrics = song.lyricsInputMode === 'convert' && song.lyricsSource
         ? song.lyricsSource
         : convertChordProToChordLines(song.chordPro || '');
+      const category = song.category === 'Eventos' ? 'Cancionero' : song.category;
       return [
         '=== CANCIÓN ===',
         `ID: ${safeField(getSongBankPortableId(song))}`,
         `Título: ${safeField(song.title)}`,
         `Tono: ${safeField(song.baseKey)}`,
-        `Categoría: ${safeField(song.category)}`,
+        `Categoría: ${safeField(category)}`,
         `Parte: ${safeField(song.moment)}`,
         `Género: ${safeField(song.genre)}`,
         `Artista: ${safeField(song.artist)}`,
@@ -1522,23 +1533,23 @@
 
     if (state.catalogScope === 'all') {
       if (titleEl) titleEl.textContent = 'Repertorio General';
-      setScopeNote('Mostrando temas religiosos y de eventos', 'Religioso · Eventos');
+      setScopeNote('Mostrando temas religiosos y del cancionero', 'Religioso · Cancionero');
       if (pillEl) pillEl.textContent = 'Repertorio General';
       return;
     }
 
     const activeScope = getCategoryScope(state.category);
     if (titleEl) {
-      titleEl.textContent = activeScope === 'religioso' ? 'Catálogo Religioso' : 'Catálogo de Eventos';
+      titleEl.textContent = activeScope === 'religioso' ? 'Catálogo Religioso' : 'Cancionero';
     }
     const fullNote = activeScope === 'religioso'
-      ? `Solo repertorio religioso para ${state.category}`
-      : 'Solo repertorio secular y de eventos (cafés, bodas, rancheras, trova y más)';
+      ? 'Cantos de misa y repertorio religioso general'
+      : 'Cafés, bodas, rancheras, trova y más';
     const compactNote = activeScope === 'religioso'
-      ? `Religioso · ${state.category === RELIGIOUS_GENERAL_CATEGORY ? 'General' : 'Misas'}`
-      : 'Eventos';
+      ? 'Religioso'
+      : 'Cancionero';
     setScopeNote(fullNote, compactNote);
-    if (pillEl) pillEl.textContent = state.category;
+    if (pillEl) pillEl.textContent = activeScope === 'religioso' ? 'Religioso' : 'Cancionero';
   }
 
   function syncCatalogGenreFilter() {
@@ -1626,7 +1637,7 @@
         ? 'No hay canciones que coincidan con la búsqueda.'
         : expectedScope === 'religioso'
           ? 'No hay cantos religiosos que coincidan con este filtro.'
-          : 'No hay temas de eventos que coincidan con este filtro.';
+          : 'No hay canciones que coincidan con este filtro.';
       list.appendChild(emptyEl);
       return;
     }
@@ -1745,7 +1756,11 @@
     heading.textContent = `Agregar “${song.title}”`;
     popover.appendChild(heading);
 
-    const existing = savedSetlists.filter((setlist) => setlist.category === state.category);
+    const existing = savedSetlists.filter((setlist) => (
+      isReligiousCategory(state.category)
+        ? isReligiousCategory(setlist.category)
+        : setlist.category === state.category
+    ));
     const existingTitle = document.createElement('span');
     existingTitle.className = 'song-add-popover-label';
     existingTitle.textContent = 'Agregar a un set list existente';
@@ -1767,7 +1782,7 @@
     } else {
       const empty = document.createElement('span');
       empty.className = 'song-add-popover-empty';
-      empty.textContent = 'Aún no hay set lists en esta categoría.';
+      empty.textContent = 'Aún no hay set lists en esta sección.';
       popover.appendChild(empty);
     }
 
@@ -1956,14 +1971,18 @@
     document.getElementById('btn-open-song-picker').hidden = true;
     closeSongPicker();
 
-    const categoryLabel = state.category === 'Misas'
-      ? 'Misas'
-      : state.category === 'Eventos'
-        ? 'Eventos'
-        : 'Religioso general';
+    const religiousView = isReligiousCategory(state.category);
+    const categoryLabel = religiousView ? 'Religioso' : 'Cancionero';
     titleEl.textContent = `Set lists de ${categoryLabel}`;
-    subtitleEl.textContent = 'Abre un set list o crea uno nuevo';
-    countEl.textContent = `${savedSetlists.filter((setlist) => setlist.category === state.category).length} set lists`;
+    subtitleEl.textContent = religiousView
+      ? 'Set lists de misa y religioso general'
+      : 'Abre un set list o crea uno nuevo';
+    const categorySetlists = savedSetlists.filter((setlist) => (
+      religiousView
+        ? isReligiousCategory(setlist.category)
+        : setlist.category === state.category
+    ));
+    countEl.textContent = `${categorySetlists.length} set lists`;
     saveBtn.hidden = true;
     backBtn.hidden = true;
     shareBtn.hidden = true;
@@ -1974,11 +1993,12 @@
     createBtn.hidden = false;
     groupsContainer.innerHTML = '';
 
-    const categorySetlists = savedSetlists.filter((setlist) => setlist.category === state.category);
     if (!categorySetlists.length) {
       const emptyEl = document.createElement('p');
       emptyEl.className = 'panel-subtitle';
-      emptyEl.textContent = 'Todavía no hay set lists. Usa + para crear el primero.';
+      emptyEl.textContent = religiousView
+        ? 'Todavía no hay set lists. Usa + para crear uno de misa o religioso general.'
+        : 'Todavía no hay set lists. Usa + para crear el primero.';
       groupsContainer.appendChild(emptyEl);
       return;
     }
@@ -1999,7 +2019,12 @@
       name.textContent = setlist.name;
       const summary = document.createElement('small');
       const songCount = Array.isArray(setlist.songIds) ? setlist.songIds.length : 0;
-      summary.textContent = `${songCount} ${state.category === 'Misas' ? 'cantos' : 'canciones'}`;
+      const setlistType = setlist.category === 'Misas'
+        ? 'Misa'
+        : isReligiousCategory(setlist.category)
+          ? 'Religioso general'
+          : 'Cancionero';
+      summary.textContent = `${songCount} ${setlist.category === 'Misas' ? 'cantos' : 'canciones'} · ${setlistType}`;
       info.append(name, summary);
 
       const icon = document.createElement('span');
@@ -2048,6 +2073,62 @@
       suffix += 1;
     }
     return id;
+  }
+
+  function getNewSetlistDefaultName(category) {
+    if (category === 'Misas') return 'Misa nueva';
+    if (isReligiousCategory(category)) return 'Set normal nuevo';
+    return 'Set nuevo';
+  }
+
+  function openCreateSetlist(songId) {
+    const categorySelect = document.getElementById('new-setlist-category');
+    const categoryField = document.getElementById('new-setlist-category-field');
+    const targetScope = state.category === 'Eventos' ? 'secular' : 'religioso';
+    Array.from(categorySelect.options).forEach((option) => {
+      const allowed = option.dataset.scope === targetScope;
+      option.hidden = !allowed;
+      option.disabled = !allowed;
+    });
+    const category = state.category === 'Eventos'
+      ? 'Eventos'
+      : state.category === 'Misas'
+        ? 'Misas'
+        : RELIGIOUS_GENERAL_CATEGORY;
+    categorySelect.value = category;
+    categoryField.hidden = state.category === 'Eventos';
+    categorySelect.required = state.category !== 'Eventos';
+    document.getElementById('new-setlist-name').value = getNewSetlistDefaultName(category);
+    document.getElementById('modal-setlist-create').hidden = false;
+    document.getElementById('new-setlist-name').focus();
+    document.getElementById('new-setlist-name').select();
+    pendingSongForNewSetlistId = songId || null;
+  }
+
+  function createSetlist(category, name, songId) {
+    const setlist = {
+      id: createSetlistId(category),
+      name,
+      category,
+      songIds: [],
+      allowDuplicates: false
+    };
+    savedSetlists.push(setlist);
+    if (songId) {
+      const song = songs.find((candidate) => candidate.id === songId);
+      if (song) {
+        addSongToSetlist(song, setlist, true);
+        return;
+      }
+    }
+
+    state.category = category;
+    state.currentSetlistId = setlist.id;
+    state.setlistsByCategory[category] = [];
+    setActiveMobilePanel('setlist');
+    renderSetlist();
+    renderCatalog();
+    saveState();
   }
 
   function openSavedSetlist(setlist, focusName) {
@@ -2219,7 +2300,7 @@
       groupsContainer.appendChild(block);
     } else {
       document.getElementById('setlist-count').textContent = `${items.length} temas`;
-      document.getElementById('setlist-subtitle').textContent = 'Eventos · lista ordenada';
+      document.getElementById('setlist-subtitle').textContent = 'Cancionero · lista ordenada';
       const eventCategories = getEventCategories(items);
       entries.forEach((entry) => (
         groupsContainer.appendChild(createSetlistRow(entry.song, entry.entry, eventCategories, 'genre', entry.order))
@@ -2228,16 +2309,30 @@
   }
 
   function updateLobbyCounts() {
-    const misas = songs.filter((s) => s.category === 'Misas' && getSongScope(s) === 'religioso').length;
     const religioso = songs.filter((s) => getSongScope(s) === 'religioso').length;
     const eventos = songs.filter((s) => s.category === 'Eventos' && getSongScope(s) === 'secular').length;
 
-    const elMisas = document.getElementById('count-misas');
     const elReligioso = document.getElementById('count-religioso');
-    const elEventos = document.getElementById('count-eventos');
-    if (elMisas) elMisas.textContent = `${misas} cantos`;
+    const elEventos = document.getElementById('count-cancionero');
     if (elReligioso) elReligioso.textContent = `${religioso} temas`;
     if (elEventos) elEventos.textContent = `${eventos} temas`;
+  }
+
+  function syncReligiousCardVisibility() {
+    const religiousCard = document.querySelector('[data-open-category="Religioso"]');
+    const scenarioGrid = religiousCard && religiousCard.closest('.scenario-grid');
+    const toggleButton = document.getElementById('btn-toggle-religious-card');
+    const isVisible = state.showReligiousCard !== false;
+    if (!religiousCard || !scenarioGrid || !toggleButton) return;
+
+    religiousCard.hidden = !isVisible;
+    scenarioGrid.classList.toggle('is-religioso-hidden', !isVisible);
+    toggleButton.setAttribute('aria-pressed', String(!isVisible));
+    toggleButton.setAttribute(
+      'aria-label',
+      `${isVisible ? 'Ocultar' : 'Mostrar'} vista Religioso`
+    );
+    toggleButton.title = `${isVisible ? 'Ocultar' : 'Mostrar'} vista Religioso`;
   }
 
   function syncEditorScopeFields() {
@@ -2418,9 +2513,11 @@
     const scope = song ? getSongScope(song) : getCategoryScope(state.category);
     const category = song
       ? song.category
-      : ['Misas', RELIGIOUS_GENERAL_CATEGORY, 'Eventos'].includes(state.category)
-        ? state.category
-        : 'Misas';
+      : state.category === 'Eventos'
+        ? 'Eventos'
+        : state.category === 'Misas'
+          ? 'Misas'
+          : RELIGIOUS_GENERAL_CATEGORY;
     document.getElementById('new-destination-category').value = category;
     document.getElementById('new-repertoire-type').value = scope;
     syncEditorScopeFields();
@@ -3421,6 +3518,11 @@
     });
 
     document.getElementById('lobby-welcome').addEventListener('click', openWelcomeNameModal);
+    document.getElementById('btn-toggle-religious-card').addEventListener('click', () => {
+      state.showReligiousCard = state.showReligiousCard === false;
+      syncReligiousCardVisibility();
+      saveState();
+    });
     document.getElementById('welcome-name-form').addEventListener('submit', saveWelcomeName);
     document.getElementById('welcome-name-input').addEventListener('input', (event) => {
       event.target.setCustomValidity('');
@@ -3545,19 +3647,23 @@
     document.getElementById('btn-confirm-song-import').addEventListener('click', importSongBank);
 
     document.getElementById('btn-create-setlist').addEventListener('click', () => {
-      const defaultName = state.category === 'Misas' ? 'Misa nueva' : 'Set nuevo';
-      const name = prompt('Nombre del set list:', defaultName);
-      if (!name || !name.trim()) return;
+      openCreateSetlist();
+    });
 
-      const id = createSetlistId(state.category);
-      const setlist = { id, name: name.trim(), category: state.category, songIds: [], allowDuplicates: false };
-      savedSetlists.push(setlist);
-      state.currentSetlistId = id;
-      state.setlistsByCategory[state.category] = [];
-      setActiveMobilePanel('setlist');
-      renderSetlist();
-      renderCatalog();
-      saveState();
+    document.getElementById('new-setlist-category').addEventListener('change', (event) => {
+      document.getElementById('new-setlist-name').value =
+        getNewSetlistDefaultName(event.target.value);
+    });
+
+    document.getElementById('setlist-create-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const category = document.getElementById('new-setlist-category').value;
+      const name = document.getElementById('new-setlist-name').value.trim();
+      if (!name) return;
+      document.getElementById('modal-setlist-create').hidden = true;
+      const songId = pendingSongForNewSetlistId;
+      pendingSongForNewSetlistId = null;
+      createSetlist(category, name, songId);
     });
 
     document.getElementById('btn-save-setlist').addEventListener('click', () => {
@@ -3674,17 +3780,7 @@
       if (createSetWithSongBtn) {
         const song = songs.find((candidate) => candidate.id === createSetWithSongBtn.getAttribute('data-create-setlist-with-song'));
         if (!song) return;
-        const name = prompt('Nombre del nuevo set list:', state.category === 'Misas' ? 'Misa nueva' : 'Set nuevo');
-        if (!name || !name.trim()) return;
-        const setlist = {
-          id: `set-${state.category}-${Date.now()}`,
-          name: name.trim(),
-          category: state.category,
-          songIds: [],
-          allowDuplicates: false
-        };
-        savedSetlists.push(setlist);
-        addSongToSetlist(song, setlist, true);
+        openCreateSetlist(song.id);
         return;
       }
 
@@ -4107,7 +4203,10 @@
 
   function syncTabs() {
     document.querySelectorAll('.cat-tab').forEach((tab) => {
-      const active = tab.getAttribute('data-category') === state.category;
+      const tabCategory = tab.getAttribute('data-category');
+      const active = tabCategory === 'Religioso'
+        ? isReligiousCategory(state.category)
+        : tabCategory === state.category;
       tab.classList.toggle('is-active', active);
       tab.setAttribute('aria-selected', String(active));
     });
@@ -4157,9 +4256,10 @@
     || state.scrollStepIndex >= SCROLL_STEPS.length) {
     state.scrollStepIndex = 2;
   }
-  if (state.category !== 'Misas' && state.category !== RELIGIOUS_GENERAL_CATEGORY && state.category !== 'Eventos') {
-    state.category = 'Misas';
+  if (!isReligiousCategory(state.category) && state.category !== 'Eventos') {
+    state.category = 'Religioso';
   }
+  syncReligiousCardVisibility();
   setActiveMobilePanel(activeMobilePanel);
   syncTabs();
   applyModeUI();
