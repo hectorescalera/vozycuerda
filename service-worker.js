@@ -1,4 +1,4 @@
-const CACHE_NAME = 'trio-legarbo-pwa-v26';
+const CACHE_NAME = 'trio-legarbo-pwa-v27';
 const APP_ASSETS = [
   './',
   './index.html',
@@ -46,7 +46,7 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith((async () => {
     try {
-      const response = await fetch(request);
+      const response = await fetch(request, { cache: 'no-cache' });
       if (response.ok) {
         const cache = await caches.open(CACHE_NAME);
         event.waitUntil(cache.put(request, response.clone()));
