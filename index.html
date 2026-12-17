@@ -23,10 +23,24 @@
        VISTA 1: PANTALLA INICIAL (LOBBY / CAMERINO)
        ========================================================= -->
   <section id="view-lobby" class="view is-active lobby-screen" aria-label="Pantalla Inicial">
-    <button type="button" class="sync-settings-launcher" data-sync-settings-open
-      aria-label="Abrir sincronización y acceso del dueño" title="Sincronización">
-      <span class="material-symbols-outlined" data-sync-icon aria-hidden="true">cloud_sync</span>
-    </button>
+    <div class="lobby-top-actions">
+      <button id="btn-toggle-religious-card" type="button" class="religious-visibility-toggle"
+        aria-label="Ocultar vista Religioso" aria-pressed="false" title="Ocultar vista Religioso">
+        <svg class="visibility-icon visibility-icon-on" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M2.3 12s3.5-6.5 9.7-6.5 9.7 6.5 9.7 6.5-3.5 6.5-9.7 6.5S2.3 12 2.3 12Z"></path>
+          <circle cx="12" cy="12" r="2.8"></circle>
+        </svg>
+        <svg class="visibility-icon visibility-icon-off" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M2.3 12s3.5-6.5 9.7-6.5 9.7 6.5 9.7 6.5-3.5 6.5-9.7 6.5S2.3 12 2.3 12Z"></path>
+          <circle cx="12" cy="12" r="2.8"></circle>
+          <path d="m4 4 16 16"></path>
+        </svg>
+      </button>
+      <button type="button" class="sync-settings-launcher" data-sync-settings-open
+        aria-label="Abrir sincronización y acceso del dueño" title="Sincronización">
+        <span class="material-symbols-outlined" data-sync-icon aria-hidden="true">cloud_sync</span>
+      </button>
+    </div>
     <header class="lobby-header">
       <h1 class="brand-title"><img class="brand-logo" src="./brand-logo.png" alt="Voz y Cuerdas"></h1>
       <button id="lobby-welcome" type="button" class="welcome-text welcome-name-button"
@@ -63,35 +77,24 @@
 
     <main class="lobby-main">
       <div class="scenario-grid">
-        <button type="button" class="scenario-card" data-open-category="Misas">
-          <div class="scenario-top">
-            <span class="material-symbols-outlined scenario-icon" aria-hidden="true">church</span>
-            <span id="count-misas" class="scenario-count">0 cantos</span>
-          </div>
-          <div class="scenario-info">
-            <h2 class="card-headline">Misas</h2>
-            <p class="card-desc">Entrada a Salida y adaptación litúrgica.</p>
-          </div>
-        </button>
-
-        <button type="button" class="scenario-card" data-open-category="Religioso/Gral">
+        <button type="button" class="scenario-card" data-open-category="Religioso">
           <div class="scenario-top">
             <span class="material-symbols-outlined scenario-icon" aria-hidden="true">spa</span>
             <span id="count-religioso" class="scenario-count">0 temas</span>
           </div>
           <div class="scenario-info">
-            <h2 class="card-headline">Religioso/Gral</h2>
-            <p class="card-desc">Funerales, velaciones y música religiosa continua.</p>
+            <h2 class="card-headline">Religioso</h2>
+            <p class="card-desc">Misas, funerales, velaciones y música religiosa.</p>
           </div>
         </button>
 
         <button type="button" class="scenario-card" data-open-category="Eventos">
           <div class="scenario-top">
             <span class="material-symbols-outlined scenario-icon" aria-hidden="true">celebration</span>
-            <span id="count-eventos" class="scenario-count">0 temas</span>
+            <span id="count-cancionero" class="scenario-count">0 temas</span>
           </div>
           <div class="scenario-info">
-            <h2 class="card-headline">Eventos</h2>
+            <h2 class="card-headline">Cancionero</h2>
             <p class="card-desc">Cafés, bodas, comidas, rancheras, trova y más.</p>
           </div>
         </button>
@@ -136,9 +139,8 @@
 
     <div class="filter-bar">
       <div class="category-tabs" role="tablist" aria-label="Categorías de repertorio">
-        <button type="button" role="tab" class="cat-tab is-active" data-category="Misas" aria-selected="true">Misas</button>
-        <button type="button" role="tab" class="cat-tab" data-category="Religioso/Gral" aria-selected="false">Religioso/Gral</button>
-        <button type="button" role="tab" class="cat-tab" data-category="Eventos" aria-selected="false">Eventos</button>
+        <button type="button" role="tab" class="cat-tab is-active" data-category="Religioso" aria-selected="true">Religioso</button>
+        <button type="button" role="tab" class="cat-tab" data-category="Eventos" aria-selected="false">Cancionero</button>
       </div>
     </div>
 
@@ -154,7 +156,7 @@
             <h2 id="catalog-panel-title" class="panel-title">Catálogo General</h2>
             <p id="catalog-scope-note" class="panel-subtitle">
               <span class="catalog-scope-note-full">Mostrando repertorio religioso</span>
-              <span class="catalog-scope-note-compact">Religioso · Misas</span>
+              <span class="catalog-scope-note-compact">Religioso</span>
             </p>
           </div>
           <div class="panel-header-tools">
@@ -367,7 +369,7 @@
       </div>
       <details class="song-bank-format">
         <summary>Cómo preparar el archivo</summary>
-        <span class="panel-subtitle">Formato sencillo: pon el título en la primera línea, después los acordes y la letra. Separa cada canción con al menos 5 líneas vacías. Al importar así, se asignan provisionalmente tono C y categoría Eventos; podrás corregirlos al editar la canción.</span>
+        <span class="panel-subtitle">Formato sencillo: pon el título en la primera línea, después los acordes y la letra. Separa cada canción con al menos 5 líneas vacías. Al importar así, se asignan provisionalmente tono C y categoría Cancionero; podrás corregirlos al editar la canción.</span>
         <pre>A ESA MUJER
 Intro:
 Gm-C7-F-Bb-Gm-A7-Dm (x2)
@@ -433,6 +435,35 @@ Letra de ejemplo
         <legend>Secciones visibles</legend>
         <div id="setlist-visible-section-options"></div>
       </fieldset>
+    </div>
+  </div>
+
+  <div id="modal-setlist-create" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="setlist-create-title">
+      <div class="modal-head">
+        <h2 id="setlist-create-title" class="panel-title">Crear set list</h2>
+        <button type="button" class="close-modal" data-close-modal="modal-setlist-create" aria-label="Cerrar">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <form id="setlist-create-form">
+        <label id="new-setlist-category-field" class="field">
+          <span>Tipo de set list</span>
+          <select id="new-setlist-category" required>
+            <option value="Religioso/Gral" data-scope="religioso">Normal · Religioso general</option>
+            <option value="Misas" data-scope="religioso">Misa</option>
+            <option value="Eventos" data-scope="secular">Cancionero</option>
+          </select>
+        </label>
+        <label class="field" for="new-setlist-name">
+          <span>Nombre</span>
+          <input id="new-setlist-name" type="text" required maxlength="100">
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="sync-action-btn" data-close-modal="modal-setlist-create">Cancelar</button>
+          <button type="submit" class="primary-cta">Crear</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -630,7 +661,7 @@ Letra de ejemplo
                 <select id="new-destination-category" required>
                   <option value="Misas">Misas</option>
                   <option value="Religioso/Gral">Religioso/Gral</option>
-                  <option value="Eventos">Eventos</option>
+                  <option value="Eventos">Cancionero</option>
                 </select>
               </label>
               <input id="new-repertoire-type" type="hidden" value="religioso">

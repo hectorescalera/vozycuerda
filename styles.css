@@ -55,11 +55,18 @@ html, body {
   gap: clamp(20px, 4vh, 36px);
 }
 
-.sync-settings-launcher {
+.lobby-top-actions {
   position: absolute;
   top: 14px;
   right: 14px;
   z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sync-settings-launcher,
+.religious-visibility-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -76,7 +83,9 @@ html, body {
 }
 
 .sync-settings-launcher:hover,
-.sync-settings-launcher:focus-visible {
+.sync-settings-launcher:focus-visible,
+.religious-visibility-toggle:hover,
+.religious-visibility-toggle:focus-visible {
   opacity: 1;
   border-color: var(--border-subtle);
   background-color: var(--bg-card);
@@ -86,6 +95,30 @@ html, body {
 .sync-settings-launcher:focus-visible {
   outline: 2px solid var(--gold);
   outline-offset: 2px;
+}
+
+.religious-visibility-toggle:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.religious-visibility-toggle .visibility-icon {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.religious-visibility-toggle .visibility-icon-off,
+.religious-visibility-toggle[aria-pressed="true"] .visibility-icon-on {
+  display: none;
+}
+
+.religious-visibility-toggle[aria-pressed="true"] .visibility-icon-off {
+  display: block;
 }
 
 .sync-settings-launcher[data-sync-state="synced"] {
@@ -275,9 +308,13 @@ html, body {
 
 .scenario-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
   width: 100%;
+}
+
+.scenario-grid.is-religioso-hidden {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .scenario-card {
@@ -2294,7 +2331,7 @@ html, body {
   }
 
   .category-tabs {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .mobile-panel-switch {
