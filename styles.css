@@ -1124,8 +1124,10 @@ html, body {
   }
 
   .repertoire-screen .setlist-body {
+    flex: 1 1 auto;
     min-height: 0;
-    overflow: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }
 
