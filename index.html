@@ -281,6 +281,50 @@
           <p id="song-notes" class="song-notes" hidden></p>
         </div>
         <div class="stage-song-actions">
+          <div class="metronome-control">
+            <div class="metronome-trigger-group">
+              <button id="btn-metronome-toggle" type="button" class="metronome-toggle" aria-pressed="false" disabled>
+                <svg class="metronome-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+                  <path d="m12 3-7 18h14L12 3Z"></path>
+                  <path d="m12 7-2.5 10M8.5 15h5"></path>
+                  <circle cx="12" cy="6.5" r="1"></circle>
+                </svg>
+                <span id="metronome-tempo-label">100 BPM</span>
+              </button>
+              <button id="btn-metronome-settings" type="button" class="metronome-settings-toggle"
+                aria-label="Configuración del metrónomo" aria-expanded="false" aria-controls="metronome-settings" disabled>
+                <span class="material-symbols-outlined" aria-hidden="true">tune</span>
+              </button>
+            </div>
+            <div id="metronome-settings" class="metronome-settings" role="group" aria-label="Configuración del metrónomo" hidden>
+              <div class="metronome-settings-heading">
+                <strong>Metrónomo</strong>
+                <button id="btn-metronome-tap" type="button" class="metronome-tap-btn">Tap tempo</button>
+              </div>
+              <div class="metronome-tempo-control">
+                <button id="btn-metronome-down" type="button" aria-label="Bajar tempo">−</button>
+                <output id="metronome-tempo-value" aria-live="polite">100 BPM</output>
+                <button id="btn-metronome-up" type="button" aria-label="Subir tempo">+</button>
+              </div>
+              <label class="metronome-option">
+                <span>Compás</span>
+                <select id="metronome-meter">
+                  <option value="2">2/4</option>
+                  <option value="3">3/4</option>
+                  <option value="4" selected>4/4</option>
+                </select>
+              </label>
+              <label class="metronome-option metronome-sound-option">
+                <span>Clic de audio</span>
+                <input id="metronome-sound" type="checkbox">
+              </label>
+              <button id="btn-metronome-save-default" type="button" class="metronome-default-btn">
+                Guardar como predeterminado
+              </button>
+              <p id="metronome-status" class="metronome-status" role="status" aria-live="polite"></p>
+            </div>
+          </div>
           <button id="btn-edit-stage-song" type="button" class="pill-btn">
             <span class="material-symbols-outlined" aria-hidden="true">edit</span>
             <span>Editar</span>
@@ -324,6 +368,7 @@
         </button>
       </div>
     </nav>
+    <div id="metronome-pulse" class="metronome-pulse" aria-hidden="true" hidden></div>
   </section>
 
   <div id="modal-sync-settings" class="modal-backdrop" hidden>

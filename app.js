@@ -3,6 +3,9 @@
   const NOTES_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const NOTES_FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
   const STORAGE_KEY = 'trio_legarbo_state_v2';
+  const METRONOME_STORAGE_KEY = STORAGE_KEY + '_metronome';
+  const METRONOME_MIN_BPM = 40;
+  const METRONOME_MAX_BPM = 240;
   const EDITOR_DRAFT_KEY = STORAGE_KEY + '_editor_drafts';
   const VISITOR_NAME_KEY = 'trio_legarbo_visitor_name_v1';
   const VISITOR_NAME_PROMPTED_KEY = VISITOR_NAME_KEY + '_prompted';
@@ -87,6 +90,12 @@
       [RELIGIOUS_GENERAL_CATEGORY]: [],
       'Eventos': []
     }
+  };
+  let metronomeSettings = {
+    defaultBpm: 100,
+    defaultBeatsPerBar: 4,
+    soundEnabled: false,
+    songs: {}
   };
   let activeMobilePanel = 'catalog';
 
@@ -218,6 +227,13 @@
   let lastFrameTime = null;
   let rafId = null;
   let isScrolling = false;
+  let isMetronomePlaying = false;
+  let metronomeTimerId = null;
+  let metronomeNextBeatAt = 0;
+  let metronomeBeatIndex = 0;
+  let metronomeTapTimes = [];
+  let renderedMetronomeSongId = null;
+  const metronomeOscillators = new Set();
   let wakeLockSentinel = null;
   let audioCtx = null;
   let tunerStream = null;
@@ -385,6 +401,72 @@
     return saved;
   }
 
+  function isValidMetronomeBpm(value) {
+    return Number.isInteger(value) && value >= METRONOME_MIN_BPM && value <= METRONOME_MAX_BPM;
+  }
+
+  function loadMetronomeSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(METRONOME_STORAGE_KEY));
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+
+      if (isValidMetronomeBpm(saved.defaultBpm)) metronomeSettings.defaultBpm = saved.defaultBpm;
+      if ([2, 3, 4].includes(saved.defaultBeatsPerBar)) {
+        metronomeSettings.defaultBeatsPerBar = saved.defaultBeatsPerBar;
+      }
+      if (typeof saved.soundEnabled === 'boolean') metronomeSettings.soundEnabled = saved.soundEnabled;
+
+      if (saved.songs && typeof saved.songs === 'object' && !Array.isArray(saved.songs)) {
+        metronomeSettings.songs = Object.fromEntries(
+          Object.entries(saved.songs).filter(([, config]) => (
+            config &&
+            typeof config === 'object' &&
+            isValidMetronomeBpm(config.bpm) &&
+            [2, 3, 4].includes(config.beatsPerBar)
+          )).map(([songId, config]) => [songId, {
+            bpm: config.bpm,
+            beatsPerBar: config.beatsPerBar
+          }])
+        );
+      }
+    } catch (error) {
+      if (window.OfflineSync) window.OfflineSync.reportLocalReadFailure(error);
+    }
+  }
+
+  function saveMetronomeSettings() {
+    try {
+      localStorage.setItem(METRONOME_STORAGE_KEY, JSON.stringify(metronomeSettings));
+      return true;
+    } catch (error) {
+      if (window.OfflineSync) window.OfflineSync.reportLocalFailure(error);
+      return false;
+    }
+  }
+
+  function getCurrentMetronomeConfig() {
+    const songConfig = state.currentSongId && metronomeSettings.songs[state.currentSongId];
+    return songConfig || {
+      bpm: metronomeSettings.defaultBpm,
+      beatsPerBar: metronomeSettings.defaultBeatsPerBar
+    };
+  }
+
+  function updateCurrentSongMetronomeConfig(patch) {
+    if (!state.currentSongId) return;
+    metronomeSettings.songs[state.currentSongId] = Object.assign(
+      {},
+      getCurrentMetronomeConfig(),
+      patch
+    );
+    saveMetronomeSettings();
+    renderMetronomeUI(songs.find((song) => song.id === state.currentSongId) || null);
+    if (isMetronomePlaying) {
+      metronomeBeatIndex = 0;
+      metronomeNextBeatAt = performance.now() + 60000 / getCurrentMetronomeConfig().bpm;
+    }
+  }
+
   function getActiveSetlistIds() {
     return getActiveSetlistEntries().map(getSetlistEntryId);
   }
@@ -478,6 +560,8 @@
     const stageView = document.getElementById('view-stage');
     if (viewId !== 'view-stage' && stageView && stageView.classList.contains('is-active')) {
       stopScrolling();
+      stopMetronome('Metrónomo detenido al salir del atril.');
+      closeMetronomeSettings();
     }
     if (viewId !== 'view-repertoire') closeSongPicker();
     document.querySelectorAll('.view').forEach((v) => v.classList.remove('is-active'));
@@ -1425,6 +1509,13 @@
 
   function renderStage() {
     const song = songs.find((s) => s.id === state.currentSongId) || songs[0];
+    const songId = song ? song.id : null;
+    if (songId !== renderedMetronomeSongId) {
+      stopMetronome();
+      closeMetronomeSettings();
+      renderedMetronomeSongId = songId;
+    }
+    renderMetronomeUI(song);
     const editButton = document.getElementById('btn-edit-stage-song');
     const fontDown = document.getElementById('font-down');
     const fontUp = document.getElementById('font-up');
@@ -2784,6 +2875,157 @@
     }
   }
 
+  function renderMetronomeUI(song) {
+    const config = getCurrentMetronomeConfig();
+    const toggleButton = document.getElementById('btn-metronome-toggle');
+    const settingsButton = document.getElementById('btn-metronome-settings');
+    const tempoLabel = document.getElementById('metronome-tempo-label');
+    const tempoValue = document.getElementById('metronome-tempo-value');
+    const meterSelect = document.getElementById('metronome-meter');
+    const soundCheckbox = document.getElementById('metronome-sound');
+    if (!toggleButton) return;
+
+    if (tempoLabel) tempoLabel.textContent = `${config.bpm} BPM`;
+    if (tempoValue) tempoValue.textContent = `${config.bpm} BPM`;
+    if (meterSelect) meterSelect.value = String(config.beatsPerBar);
+    if (soundCheckbox) soundCheckbox.checked = metronomeSettings.soundEnabled;
+
+    toggleButton.disabled = !song;
+    toggleButton.setAttribute('aria-pressed', String(isMetronomePlaying));
+    toggleButton.setAttribute(
+      'aria-label',
+      `${isMetronomePlaying ? 'Detener' : 'Iniciar'} metrónomo a ${config.bpm} BPM`
+    );
+    toggleButton.classList.toggle('is-playing', isMetronomePlaying);
+
+    if (settingsButton) settingsButton.disabled = !song;
+    if (!song) closeMetronomeSettings();
+  }
+
+  function closeMetronomeSettings() {
+    const panel = document.getElementById('metronome-settings');
+    const button = document.getElementById('btn-metronome-settings');
+    if (panel) panel.hidden = true;
+    if (button) button.setAttribute('aria-expanded', 'false');
+  }
+
+  function updateMetronomePulse(beatIndex) {
+    const pulse = document.getElementById('metronome-pulse');
+    if (!pulse || !isMetronomePlaying) return;
+    pulse.hidden = false;
+    pulse.classList.toggle('is-accent', beatIndex === 0);
+    pulse.classList.remove('is-beat');
+    window.setTimeout(() => {
+      if (isMetronomePlaying) pulse.classList.add('is-beat');
+    }, 10);
+    window.setTimeout(() => pulse.classList.remove('is-beat'), 150);
+  }
+
+  function playMetronomeClick(accent, scheduledTime) {
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    const oscillator = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const volume = accent ? 0.12 : 0.07;
+
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(accent ? 1320 : 880, scheduledTime);
+    gain.gain.setValueAtTime(0.0001, scheduledTime);
+    gain.gain.exponentialRampToValueAtTime(volume, scheduledTime + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, scheduledTime + 0.055);
+    oscillator.connect(gain);
+    gain.connect(audioCtx.destination);
+    oscillator.addEventListener('ended', () => {
+      oscillator.disconnect();
+      gain.disconnect();
+      metronomeOscillators.delete(oscillator);
+    }, { once: true });
+    oscillator.start(scheduledTime);
+    oscillator.stop(scheduledTime + 0.06);
+    metronomeOscillators.add(oscillator);
+  }
+
+  function scheduleMetronomeBeats() {
+    if (!isMetronomePlaying) return;
+
+    const config = getCurrentMetronomeConfig();
+    const interval = 60000 / config.bpm;
+    let now = performance.now();
+    if (metronomeNextBeatAt < now - interval) {
+      metronomeNextBeatAt = now + interval;
+      metronomeBeatIndex = 0;
+    }
+
+    while (metronomeNextBeatAt <= now + 100) {
+      const scheduledAt = metronomeNextBeatAt;
+      const beatIndex = metronomeBeatIndex;
+      const accent = beatIndex === 0;
+      if (metronomeSettings.soundEnabled && audioCtx && audioCtx.state === 'running') {
+        const audioTime = audioCtx.currentTime + Math.max(0, (scheduledAt - now) / 1000);
+        playMetronomeClick(accent, audioTime);
+      }
+      window.setTimeout(
+        () => updateMetronomePulse(beatIndex),
+        Math.max(0, scheduledAt - performance.now())
+      );
+      metronomeNextBeatAt += interval;
+      metronomeBeatIndex = (metronomeBeatIndex + 1) % config.beatsPerBar;
+      now = performance.now();
+    }
+
+    metronomeTimerId = window.setTimeout(scheduleMetronomeBeats, 25);
+  }
+
+  async function prepareMetronomeAudio() {
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) {
+      throw new Error('Este navegador no admite la reproducción de audio.');
+    }
+    audioCtx = audioCtx || new AudioContextConstructor();
+    await audioCtx.resume();
+    if (audioCtx.state !== 'running') {
+      throw new Error('El navegador mantiene el audio suspendido.');
+    }
+  }
+
+  async function startMetronome() {
+    if (isMetronomePlaying || !state.currentSongId) return;
+    const songId = state.currentSongId;
+    if (metronomeSettings.soundEnabled) await prepareMetronomeAudio();
+    if (songId !== state.currentSongId || getActiveViewId() !== 'view-stage') return;
+    isMetronomePlaying = true;
+    metronomeBeatIndex = 0;
+    metronomeNextBeatAt = performance.now();
+    renderMetronomeUI(songs.find((song) => song.id === state.currentSongId) || null);
+    const status = document.getElementById('metronome-status');
+    if (status) status.textContent = 'Metrónomo activo.';
+    scheduleMetronomeBeats();
+  }
+
+  function stopMetronome(message) {
+    if (metronomeTimerId !== null) {
+      window.clearTimeout(metronomeTimerId);
+      metronomeTimerId = null;
+    }
+    isMetronomePlaying = false;
+    metronomeBeatIndex = 0;
+    metronomeNextBeatAt = 0;
+    if (audioCtx && metronomeOscillators.size) {
+      const now = audioCtx.currentTime;
+      metronomeOscillators.forEach((oscillator) => oscillator.stop(now));
+      metronomeOscillators.clear();
+    }
+    const pulse = document.getElementById('metronome-pulse');
+    if (pulse) {
+      pulse.hidden = true;
+      pulse.classList.remove('is-beat', 'is-accent');
+    }
+    renderMetronomeUI(songs.find((song) => song.id === state.currentSongId) || null);
+    if (message) {
+      const status = document.getElementById('metronome-status');
+      if (status) status.textContent = message;
+    }
+  }
+
   function stepAutoScroll(timestamp) {
     if (!isScrolling) {
       lastFrameTime = null;
@@ -3506,6 +3748,12 @@
   }
 
   function bindEvents() {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && isMetronomePlaying) {
+        stopMetronome('Metrónomo detenido al salir de la pantalla.');
+      }
+    });
+
     document.querySelectorAll('[data-go-view]').forEach((btn) => {
       btn.addEventListener('click', () => showView(btn.getAttribute('data-go-view')));
     });
@@ -3931,6 +4179,93 @@
       saveState();
     });
 
+    const metronomeRoot = document.querySelector('.metronome-control');
+    const metronomeToggle = document.getElementById('btn-metronome-toggle');
+    const metronomeSettingsButton = document.getElementById('btn-metronome-settings');
+    const metronomeSettingsPanel = document.getElementById('metronome-settings');
+    const metronomeStatus = document.getElementById('metronome-status');
+    metronomeToggle.addEventListener('click', async () => {
+      if (isMetronomePlaying) {
+        stopMetronome('Metrónomo detenido.');
+        return;
+      }
+
+      metronomeToggle.disabled = true;
+      try {
+        await startMetronome();
+      } catch (error) {
+        metronomeStatus.textContent = `No se pudo iniciar el audio: ${error.message}`;
+      } finally {
+        renderMetronomeUI(songs.find((song) => song.id === state.currentSongId) || null);
+      }
+    });
+    metronomeSettingsButton.addEventListener('click', () => {
+      const isExpanded = metronomeSettingsButton.getAttribute('aria-expanded') === 'true';
+      metronomeSettingsButton.setAttribute('aria-expanded', String(!isExpanded));
+      metronomeSettingsPanel.hidden = isExpanded;
+    });
+    metronomeSettingsPanel.addEventListener('click', (event) => event.stopPropagation());
+    document.addEventListener('click', (event) => {
+      if (metronomeRoot && !metronomeRoot.contains(event.target)) closeMetronomeSettings();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') closeMetronomeSettings();
+    });
+
+    document.getElementById('btn-metronome-down').addEventListener('click', () => {
+      const config = getCurrentMetronomeConfig();
+      updateCurrentSongMetronomeConfig({ bpm: Math.max(METRONOME_MIN_BPM, config.bpm - 1) });
+    });
+    document.getElementById('btn-metronome-up').addEventListener('click', () => {
+      const config = getCurrentMetronomeConfig();
+      updateCurrentSongMetronomeConfig({ bpm: Math.min(METRONOME_MAX_BPM, config.bpm + 1) });
+    });
+    document.getElementById('btn-metronome-tap').addEventListener('click', () => {
+      const now = performance.now();
+      metronomeTapTimes = metronomeTapTimes.filter((time) => now - time <= 2000);
+      metronomeTapTimes.push(now);
+      if (metronomeTapTimes.length > 5) metronomeTapTimes.shift();
+      if (metronomeTapTimes.length < 2) {
+        metronomeStatus.textContent = 'Toca de nuevo al ritmo para calcular el tempo.';
+        return;
+      }
+      const intervals = metronomeTapTimes.slice(1).map((time, index) => time - metronomeTapTimes[index]);
+      const averageInterval = intervals.reduce((sum, interval) => sum + interval, 0) / intervals.length;
+      const bpm = Math.max(
+        METRONOME_MIN_BPM,
+        Math.min(METRONOME_MAX_BPM, Math.round(60000 / averageInterval))
+      );
+      updateCurrentSongMetronomeConfig({ bpm });
+      metronomeStatus.textContent = `Tempo ajustado a ${bpm} BPM.`;
+    });
+    document.getElementById('metronome-meter').addEventListener('change', (event) => {
+      updateCurrentSongMetronomeConfig({ beatsPerBar: Number(event.target.value) });
+    });
+    document.getElementById('metronome-sound').addEventListener('change', async (event) => {
+      const checkbox = event.currentTarget;
+      if (checkbox.checked) {
+        try {
+          await prepareMetronomeAudio();
+        } catch (error) {
+          checkbox.checked = false;
+          metronomeStatus.textContent = `No se pudo activar el clic: ${error.message}`;
+          return;
+        }
+      }
+      metronomeSettings.soundEnabled = checkbox.checked;
+      saveMetronomeSettings();
+      metronomeStatus.textContent = checkbox.checked
+        ? 'Clic de audio activado.'
+        : 'Clic de audio desactivado.';
+    });
+    document.getElementById('btn-metronome-save-default').addEventListener('click', () => {
+      const config = getCurrentMetronomeConfig();
+      metronomeSettings.defaultBpm = config.bpm;
+      metronomeSettings.defaultBeatsPerBar = config.beatsPerBar;
+      saveMetronomeSettings();
+      metronomeStatus.textContent = `Tempo predeterminado guardado: ${config.bpm} BPM.`;
+    });
+
     document.getElementById('toggle-scroll').addEventListener('click', () => {
       if (isScrolling) stopScrolling();
       else startScrolling();
@@ -4273,6 +4608,7 @@
   }
 
   loadState();
+  loadMetronomeSettings();
   if (!Number.isInteger(state.scrollStepIndex)
     || state.scrollStepIndex < 0
     || state.scrollStepIndex >= SCROLL_STEPS.length) {

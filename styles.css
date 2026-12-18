@@ -2648,6 +2648,205 @@ html, body {
   gap: 8px;
 }
 
+.metronome-control {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.metronome-trigger-group {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background-color: var(--bg-card);
+}
+
+.metronome-toggle,
+.metronome-settings-toggle {
+  min-height: 34px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.metronome-toggle {
+  padding: 0 10px;
+  font: 700 12px var(--font-chord);
+}
+
+.metronome-toggle .metronome-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+}
+
+.metronome-settings-toggle {
+  width: 32px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.metronome-settings-toggle .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.metronome-toggle:hover,
+.metronome-settings-toggle:hover,
+.metronome-settings-toggle[aria-expanded="true"] {
+  color: var(--gold);
+}
+
+.metronome-toggle.is-playing {
+  color: var(--gold);
+}
+
+.metronome-toggle:disabled,
+.metronome-settings-toggle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.metronome-toggle:focus-visible,
+.metronome-settings-toggle:focus-visible,
+.metronome-settings button:focus-visible,
+.metronome-settings select:focus-visible,
+.metronome-settings input:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+
+.metronome-settings {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 8px);
+  left: 0;
+  width: min(280px, calc(100vw - 32px));
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background-color: var(--bg-card);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+}
+
+.metronome-settings-heading,
+.metronome-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.metronome-settings-heading {
+  margin-bottom: 12px;
+  color: var(--ink-primary);
+  font-size: 13px;
+}
+
+.metronome-tap-btn,
+.metronome-default-btn {
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background-color: var(--bg-high);
+  color: var(--gold);
+  font: 700 12px var(--font-body);
+  cursor: pointer;
+}
+
+.metronome-tap-btn {
+  min-height: 30px;
+  padding: 0 10px;
+}
+
+.metronome-tempo-control {
+  display: grid;
+  grid-template-columns: 42px 1fr 42px;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.metronome-tempo-control button {
+  height: 38px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background-color: var(--bg-high);
+  color: var(--ink-primary);
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.metronome-tempo-control output {
+  color: var(--gold);
+  font: 700 18px var(--font-chord);
+  text-align: center;
+}
+
+.metronome-option {
+  min-height: 38px;
+  color: var(--ink-muted);
+  font-size: 13px;
+}
+
+.metronome-option select {
+  min-width: 76px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background-color: var(--bg-low);
+  color: var(--ink-primary);
+  font: 13px var(--font-body);
+}
+
+.metronome-sound-option input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--gold);
+}
+
+.metronome-default-btn {
+  width: 100%;
+  min-height: 34px;
+  margin-top: 10px;
+  padding: 0 10px;
+}
+
+.metronome-status {
+  min-height: 15px;
+  margin: 8px 0 0;
+  color: var(--ink-muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.metronome-pulse {
+  position: fixed;
+  z-index: 20;
+  top: 50%;
+  left: 0;
+  width: 12px;
+  height: 104px;
+  transform: translateY(-50%);
+  border-radius: 0 6px 6px 0;
+  background-color: var(--gold);
+  opacity: 0.4;
+  pointer-events: none;
+  transition: opacity 90ms ease, box-shadow 90ms ease, width 90ms ease;
+}
+
+.metronome-pulse.is-beat {
+  opacity: 1;
+  box-shadow: 0 0 24px rgba(229, 184, 105, 0.9);
+}
+
+.metronome-pulse.is-accent {
+  width: 16px;
+}
+
 .section-tag-label {
   margin-top: 8px;
 }
