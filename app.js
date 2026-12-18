@@ -229,10 +229,12 @@
   let isScrolling = false;
   let isMetronomePlaying = false;
   let metronomeTimerId = null;
+  let metronomePulseResetTimerId = null;
   let metronomeNextBeatAt = 0;
   let metronomeBeatIndex = 0;
   let metronomeTapTimes = [];
   let renderedMetronomeSongId = null;
+  const metronomePulseAnimations = new Set();
   const metronomeOscillators = new Set();
   let wakeLockSentinel = null;
   let audioCtx = null;
@@ -2909,16 +2911,64 @@
     if (button) button.setAttribute('aria-expanded', 'false');
   }
 
-  function updateMetronomePulse(beatIndex) {
+  function updateMetronomePulse(beatIndex, scheduledAt) {
     const pulse = document.getElementById('metronome-pulse');
     if (!pulse || !isMetronomePlaying) return;
+    const accent = beatIndex === 0;
+    if (metronomePulseResetTimerId !== null) {
+      window.clearTimeout(metronomePulseResetTimerId);
+      metronomePulseResetTimerId = null;
+    }
     pulse.hidden = false;
-    pulse.classList.toggle('is-accent', beatIndex === 0);
+
+    if (typeof pulse.animate === 'function') {
+      const baseColor = getComputedStyle(pulse).backgroundColor;
+      const accentColor = getComputedStyle(document.documentElement)
+        .getPropertyValue('--ink-primary')
+        .trim();
+      const peakScale = accent ? 1.65 : 1.15;
+      const peakShadow = accent
+        ? '0 0 26px rgba(244, 241, 234, 0.95)'
+        : '0 0 16px rgba(229, 184, 105, 0.9)';
+      const animation = pulse.animate([
+        {
+          opacity: 0.4,
+          transform: 'translateY(-50%) scaleX(1)',
+          boxShadow: '0 0 0 rgba(0, 0, 0, 0)',
+          backgroundColor: baseColor
+        },
+        {
+          opacity: 1,
+          transform: `translateY(-50%) scaleX(${peakScale})`,
+          boxShadow: peakShadow,
+          backgroundColor: accent ? accentColor : baseColor,
+          offset: 0.2
+        },
+        {
+          opacity: 0.4,
+          transform: 'translateY(-50%) scaleX(1)',
+          boxShadow: '0 0 0 rgba(0, 0, 0, 0)',
+          backgroundColor: baseColor
+        }
+      ], {
+        duration: 160,
+        delay: Math.max(0, scheduledAt - performance.now()),
+        easing: 'ease-out'
+      });
+      metronomePulseAnimations.add(animation);
+      const removeAnimation = () => metronomePulseAnimations.delete(animation);
+      animation.addEventListener('finish', removeAnimation, { once: true });
+      animation.addEventListener('cancel', removeAnimation, { once: true });
+      return;
+    }
+
+    pulse.classList.toggle('is-accent', accent);
     pulse.classList.remove('is-beat');
-    window.setTimeout(() => {
-      if (isMetronomePlaying) pulse.classList.add('is-beat');
-    }, 10);
-    window.setTimeout(() => pulse.classList.remove('is-beat'), 150);
+    pulse.classList.add('is-beat');
+    metronomePulseResetTimerId = window.setTimeout(() => {
+      pulse.classList.remove('is-beat');
+      metronomePulseResetTimerId = null;
+    }, 150);
   }
 
   function playMetronomeClick(accent, scheduledTime) {
@@ -2963,10 +3013,7 @@
         const audioTime = audioCtx.currentTime + Math.max(0, (scheduledAt - now) / 1000);
         playMetronomeClick(accent, audioTime);
       }
-      window.setTimeout(
-        () => updateMetronomePulse(beatIndex),
-        Math.max(0, scheduledAt - performance.now())
-      );
+      updateMetronomePulse(beatIndex, scheduledAt);
       metronomeNextBeatAt += interval;
       metronomeBeatIndex = (metronomeBeatIndex + 1) % config.beatsPerBar;
       now = performance.now();
@@ -3009,6 +3056,12 @@
     isMetronomePlaying = false;
     metronomeBeatIndex = 0;
     metronomeNextBeatAt = 0;
+    if (metronomePulseResetTimerId !== null) {
+      window.clearTimeout(metronomePulseResetTimerId);
+      metronomePulseResetTimerId = null;
+    }
+    metronomePulseAnimations.forEach((animation) => animation.cancel());
+    metronomePulseAnimations.clear();
     if (audioCtx && metronomeOscillators.size) {
       const now = audioCtx.currentTime;
       metronomeOscillators.forEach((oscillator) => oscillator.stop(now));

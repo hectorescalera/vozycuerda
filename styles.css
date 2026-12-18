@@ -2835,7 +2835,7 @@ html, body {
   background-color: var(--gold);
   opacity: 0.4;
   pointer-events: none;
-  transition: opacity 90ms ease, box-shadow 90ms ease, width 90ms ease;
+  transition: opacity 45ms ease-out, box-shadow 45ms ease-out, width 60ms ease-out, background-color 45ms ease-out;
 }
 
 .metronome-pulse.is-beat {
@@ -2844,7 +2844,12 @@ html, body {
 }
 
 .metronome-pulse.is-accent {
-  width: 16px;
+  width: 20px;
+}
+
+.metronome-pulse.is-beat.is-accent {
+  background-color: var(--ink-primary);
+  box-shadow: 0 0 26px rgba(244, 241, 234, 0.95);
 }
 
 .section-tag-label {
