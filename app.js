@@ -3,6 +3,9 @@
   const NOTES_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const NOTES_FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
   const STORAGE_KEY = 'trio_legarbo_state_v2';
+  const METRONOME_STORAGE_KEY = STORAGE_KEY + '_metronome';
+  const METRONOME_MIN_BPM = 40;
+  const METRONOME_MAX_BPM = 240;
   const EDITOR_DRAFT_KEY = STORAGE_KEY + '_editor_drafts';
   const VISITOR_NAME_KEY = 'trio_legarbo_visitor_name_v1';
   const VISITOR_NAME_PROMPTED_KEY = VISITOR_NAME_KEY + '_prompted';
@@ -12,7 +15,8 @@
     'vino-y-pan',
     'pescador-de-hombres',
     'alma-misionera',
-    'contigo-aprendi'
+    'contigo-aprendi',
+    '40-y-20-4793'
   ]);
   const RETIRED_SETLIST_IDS = new Set([
     'set-Misas-1796874421605',
@@ -45,6 +49,9 @@
   const RELIGIOUS_GENERAL_MOMENT = 'Religioso general';
   const SEASONS = ['Adviento', 'Tiempo de Navidad', 'Cuaresma', 'Triduo Pascual', 'Tiempo de Pascua', 'Tiempo ordinario'];
   const SCROLL_STEPS = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.5];
+  const TUNER_TUNE_IN_CENTS = 6;
+  const TUNER_TUNE_OUT_CENTS = 12;
+  const TUNER_TUNE_HOLD_MS = 2000;
   const APP_VIEW_STATE_KEY = 'vozycuerdaAppView';
   const APP_VIEW_DEPTH_STATE_KEY = 'vozycuerdaAppViewDepth';
   const APP_VIEW_IDS = new Set(['view-lobby', 'view-repertoire', 'view-stage']);
@@ -61,10 +68,12 @@
   let editorDraftTimer = null;
   let editorDraftReadError = false;
   let pendingSongBankImport = null;
+  let pendingSongForNewSetlistId = null;
 
   let state = {
     mode: 'trio',
-    category: 'Misas',
+    category: 'Religioso',
+    showReligiousCard: true,
     catalogScope: 'category',
     sortBy: 'name',
     search: '',
@@ -82,10 +91,20 @@
       'Eventos': []
     }
   };
+  let metronomeSettings = {
+    defaultBpm: 100,
+    defaultBeatsPerBar: 4,
+    soundEnabled: false,
+    songs: {}
+  };
   let activeMobilePanel = 'catalog';
 
   function isReligiousGeneralCategory(category) {
     return category === 'Religioso' || category === RELIGIOUS_GENERAL_CATEGORY;
+  }
+
+  function isReligiousCategory(category) {
+    return category === 'Misas' || isReligiousGeneralCategory(category);
   }
 
   function getSongScope(song) {
@@ -125,7 +144,7 @@
   }
 
   function getCategoryScope(category) {
-    return category === 'Misas' || isReligiousGeneralCategory(category) ? 'religioso' : 'secular';
+    return isReligiousCategory(category) ? 'religioso' : 'secular';
   }
 
   function getEventCategories(items) {
@@ -208,6 +227,15 @@
   let lastFrameTime = null;
   let rafId = null;
   let isScrolling = false;
+  let isMetronomePlaying = false;
+  let metronomeTimerId = null;
+  let metronomePulseResetTimerId = null;
+  let metronomeNextBeatAt = 0;
+  let metronomeBeatIndex = 0;
+  let metronomeTapTimes = [];
+  let renderedMetronomeSongId = null;
+  const metronomePulseAnimations = new Set();
+  const metronomeOscillators = new Set();
   let wakeLockSentinel = null;
   let audioCtx = null;
   let tunerStream = null;
@@ -220,6 +248,7 @@
   let tunerMidiHistory = [];
   let tunerSmoothedMidi = null;
   let tunerIsTuned = false;
+  let tunerTunedAt = 0;
   let tunerTuneInFrames = 0;
   let tunerTuneOutFrames = 0;
   let tunerNoSignalFrames = 0;
@@ -284,12 +313,13 @@
         : legacyList;
       delete state.setlistsByCategory.Religioso;
     }
-    if (state.category === 'Religioso') state.category = RELIGIOUS_GENERAL_CATEGORY;
     savedSetlists = savedSetlists.map((preset) => normalizeSetlist(
       preset.category === 'Religioso'
         ? Object.assign({}, preset, { category: RELIGIOUS_GENERAL_CATEGORY })
         : preset
     ));
+    const activeSetlist = savedSetlists.find((setlist) => setlist.id === state.currentSetlistId);
+    if (activeSetlist) state.category = activeSetlist.category;
     songs = songs.map(normalizeSong);
     sanitizeSetlistsByScope();
     removeRetiredSongs();
@@ -342,9 +372,12 @@
     });
 
     if (!songs.some((song) => song.id === state.currentSongId)) {
-      const fallbackSong = songs.find((song) => song.category === state.category) || songs[0] || null;
+      const fallbackSong = songs.find((song) => (
+        song.category === state.category ||
+        (state.category === 'Religioso' && getSongScope(song) === 'religioso')
+      )) || songs[0] || null;
       state.currentSongId = fallbackSong ? fallbackSong.id : null;
-      if (fallbackSong) state.category = fallbackSong.category;
+      if (fallbackSong && state.category !== 'Religioso') state.category = fallbackSong.category;
       changed = true;
     }
     if (changed) saveState();
@@ -368,6 +401,72 @@
     }
     if (window.OfflineSync) window.OfflineSync.capture(songs, savedSetlists);
     return saved;
+  }
+
+  function isValidMetronomeBpm(value) {
+    return Number.isInteger(value) && value >= METRONOME_MIN_BPM && value <= METRONOME_MAX_BPM;
+  }
+
+  function loadMetronomeSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(METRONOME_STORAGE_KEY));
+      if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
+
+      if (isValidMetronomeBpm(saved.defaultBpm)) metronomeSettings.defaultBpm = saved.defaultBpm;
+      if ([2, 3, 4].includes(saved.defaultBeatsPerBar)) {
+        metronomeSettings.defaultBeatsPerBar = saved.defaultBeatsPerBar;
+      }
+      if (typeof saved.soundEnabled === 'boolean') metronomeSettings.soundEnabled = saved.soundEnabled;
+
+      if (saved.songs && typeof saved.songs === 'object' && !Array.isArray(saved.songs)) {
+        metronomeSettings.songs = Object.fromEntries(
+          Object.entries(saved.songs).filter(([, config]) => (
+            config &&
+            typeof config === 'object' &&
+            isValidMetronomeBpm(config.bpm) &&
+            [2, 3, 4].includes(config.beatsPerBar)
+          )).map(([songId, config]) => [songId, {
+            bpm: config.bpm,
+            beatsPerBar: config.beatsPerBar
+          }])
+        );
+      }
+    } catch (error) {
+      if (window.OfflineSync) window.OfflineSync.reportLocalReadFailure(error);
+    }
+  }
+
+  function saveMetronomeSettings() {
+    try {
+      localStorage.setItem(METRONOME_STORAGE_KEY, JSON.stringify(metronomeSettings));
+      return true;
+    } catch (error) {
+      if (window.OfflineSync) window.OfflineSync.reportLocalFailure(error);
+      return false;
+    }
+  }
+
+  function getCurrentMetronomeConfig() {
+    const songConfig = state.currentSongId && metronomeSettings.songs[state.currentSongId];
+    return songConfig || {
+      bpm: metronomeSettings.defaultBpm,
+      beatsPerBar: metronomeSettings.defaultBeatsPerBar
+    };
+  }
+
+  function updateCurrentSongMetronomeConfig(patch) {
+    if (!state.currentSongId) return;
+    metronomeSettings.songs[state.currentSongId] = Object.assign(
+      {},
+      getCurrentMetronomeConfig(),
+      patch
+    );
+    saveMetronomeSettings();
+    renderMetronomeUI(songs.find((song) => song.id === state.currentSongId) || null);
+    if (isMetronomePlaying) {
+      metronomeBeatIndex = 0;
+      metronomeNextBeatAt = performance.now() + 60000 / getCurrentMetronomeConfig().bpm;
+    }
   }
 
   function getActiveSetlistIds() {
@@ -463,6 +562,8 @@
     const stageView = document.getElementById('view-stage');
     if (viewId !== 'view-stage' && stageView && stageView.classList.contains('is-active')) {
       stopScrolling();
+      stopMetronome('Metrónomo detenido al salir del atril.');
+      closeMetronomeSettings();
     }
     if (viewId !== 'view-repertoire') closeSongPicker();
     document.querySelectorAll('.view').forEach((v) => v.classList.remove('is-active'));
@@ -797,7 +898,7 @@
       const lyrics = blockContent.join('\n').trim();
       const errors = [];
       const warnings = [
-        'Se asignaron tono C y categoría Eventos como valores provisionales; edita la canción para completar sus datos.'
+        'Se asignaron tono C y categoría Cancionero como valores provisionales; edita la canción para completar sus datos.'
       ];
 
       if (!title) errors.push('Falta el título.');
@@ -952,7 +1053,7 @@
         ? 'Misas'
         : ['religioso', 'religioso/gral', 'religioso general'].includes(categoryValue)
           ? RELIGIOUS_GENERAL_CATEGORY
-          : ['evento', 'eventos'].includes(categoryValue)
+          : ['evento', 'eventos', 'cancionero'].includes(categoryValue)
             ? 'Eventos'
             : '';
       const baseKey = String(metadata.baseKey || '').trim();
@@ -1033,12 +1134,13 @@
       const lyrics = song.lyricsInputMode === 'convert' && song.lyricsSource
         ? song.lyricsSource
         : convertChordProToChordLines(song.chordPro || '');
+      const category = song.category === 'Eventos' ? 'Cancionero' : song.category;
       return [
         '=== CANCIÓN ===',
         `ID: ${safeField(getSongBankPortableId(song))}`,
         `Título: ${safeField(song.title)}`,
         `Tono: ${safeField(song.baseKey)}`,
-        `Categoría: ${safeField(song.category)}`,
+        `Categoría: ${safeField(category)}`,
         `Parte: ${safeField(song.moment)}`,
         `Género: ${safeField(song.genre)}`,
         `Artista: ${safeField(song.artist)}`,
@@ -1409,6 +1511,13 @@
 
   function renderStage() {
     const song = songs.find((s) => s.id === state.currentSongId) || songs[0];
+    const songId = song ? song.id : null;
+    if (songId !== renderedMetronomeSongId) {
+      stopMetronome();
+      closeMetronomeSettings();
+      renderedMetronomeSongId = songId;
+    }
+    renderMetronomeUI(song);
     const editButton = document.getElementById('btn-edit-stage-song');
     const fontDown = document.getElementById('font-down');
     const fontUp = document.getElementById('font-up');
@@ -1522,23 +1631,23 @@
 
     if (state.catalogScope === 'all') {
       if (titleEl) titleEl.textContent = 'Repertorio General';
-      setScopeNote('Mostrando temas religiosos y de eventos', 'Religioso · Eventos');
+      setScopeNote('Mostrando temas religiosos y del cancionero', 'Religioso · Cancionero');
       if (pillEl) pillEl.textContent = 'Repertorio General';
       return;
     }
 
     const activeScope = getCategoryScope(state.category);
     if (titleEl) {
-      titleEl.textContent = activeScope === 'religioso' ? 'Catálogo Religioso' : 'Catálogo de Eventos';
+      titleEl.textContent = activeScope === 'religioso' ? 'Catálogo Religioso' : 'Cancionero';
     }
     const fullNote = activeScope === 'religioso'
-      ? `Solo repertorio religioso para ${state.category}`
-      : 'Solo repertorio secular y de eventos (cafés, bodas, rancheras, trova y más)';
+      ? 'Cantos de misa y repertorio religioso general'
+      : 'Cafés, bodas, rancheras, trova y más';
     const compactNote = activeScope === 'religioso'
-      ? `Religioso · ${state.category === RELIGIOUS_GENERAL_CATEGORY ? 'General' : 'Misas'}`
-      : 'Eventos';
+      ? 'Religioso'
+      : 'Cancionero';
     setScopeNote(fullNote, compactNote);
-    if (pillEl) pillEl.textContent = state.category;
+    if (pillEl) pillEl.textContent = activeScope === 'religioso' ? 'Religioso' : 'Cancionero';
   }
 
   function syncCatalogGenreFilter() {
@@ -1626,7 +1735,7 @@
         ? 'No hay canciones que coincidan con la búsqueda.'
         : expectedScope === 'religioso'
           ? 'No hay cantos religiosos que coincidan con este filtro.'
-          : 'No hay temas de eventos que coincidan con este filtro.';
+          : 'No hay canciones que coincidan con este filtro.';
       list.appendChild(emptyEl);
       return;
     }
@@ -1745,7 +1854,11 @@
     heading.textContent = `Agregar “${song.title}”`;
     popover.appendChild(heading);
 
-    const existing = savedSetlists.filter((setlist) => setlist.category === state.category);
+    const existing = savedSetlists.filter((setlist) => (
+      isReligiousCategory(state.category)
+        ? isReligiousCategory(setlist.category)
+        : setlist.category === state.category
+    ));
     const existingTitle = document.createElement('span');
     existingTitle.className = 'song-add-popover-label';
     existingTitle.textContent = 'Agregar a un set list existente';
@@ -1767,7 +1880,7 @@
     } else {
       const empty = document.createElement('span');
       empty.className = 'song-add-popover-empty';
-      empty.textContent = 'Aún no hay set lists en esta categoría.';
+      empty.textContent = 'Aún no hay set lists en esta sección.';
       popover.appendChild(empty);
     }
 
@@ -1866,7 +1979,9 @@
   }
 
   function applySyncedCollections(collections) {
-    songs = collections.songs.map(normalizeSong);
+    songs = collections.songs
+      .filter((song) => !RETIRED_SONG_IDS.has(song.id))
+      .map(normalizeSong);
     savedSetlists = collections.setlists
       .filter((setlist) => setlist && setlist.id)
       .map(normalizeSetlist);
@@ -1956,14 +2071,18 @@
     document.getElementById('btn-open-song-picker').hidden = true;
     closeSongPicker();
 
-    const categoryLabel = state.category === 'Misas'
-      ? 'Misas'
-      : state.category === 'Eventos'
-        ? 'Eventos'
-        : 'Religioso general';
+    const religiousView = isReligiousCategory(state.category);
+    const categoryLabel = religiousView ? 'Religioso' : 'Cancionero';
     titleEl.textContent = `Set lists de ${categoryLabel}`;
-    subtitleEl.textContent = 'Abre un set list o crea uno nuevo';
-    countEl.textContent = `${savedSetlists.filter((setlist) => setlist.category === state.category).length} set lists`;
+    subtitleEl.textContent = religiousView
+      ? 'Set lists de misa y religioso general'
+      : 'Abre un set list o crea uno nuevo';
+    const categorySetlists = savedSetlists.filter((setlist) => (
+      religiousView
+        ? isReligiousCategory(setlist.category)
+        : setlist.category === state.category
+    ));
+    countEl.textContent = `${categorySetlists.length} set lists`;
     saveBtn.hidden = true;
     backBtn.hidden = true;
     shareBtn.hidden = true;
@@ -1974,11 +2093,12 @@
     createBtn.hidden = false;
     groupsContainer.innerHTML = '';
 
-    const categorySetlists = savedSetlists.filter((setlist) => setlist.category === state.category);
     if (!categorySetlists.length) {
       const emptyEl = document.createElement('p');
       emptyEl.className = 'panel-subtitle';
-      emptyEl.textContent = 'Todavía no hay set lists. Usa + para crear el primero.';
+      emptyEl.textContent = religiousView
+        ? 'Todavía no hay set lists. Usa + para crear uno de misa o religioso general.'
+        : 'Todavía no hay set lists. Usa + para crear el primero.';
       groupsContainer.appendChild(emptyEl);
       return;
     }
@@ -1995,12 +2115,28 @@
       openButton.setAttribute('data-open-saved-setlist', setlist.id);
       const info = document.createElement('span');
       info.className = 'saved-setlist-info';
+      const nameRow = document.createElement('span');
+      nameRow.className = 'saved-setlist-name-row';
+      const typeIcon = document.createElement('span');
+      typeIcon.className = 'material-symbols-outlined saved-setlist-type-icon';
+      typeIcon.setAttribute('aria-hidden', 'true');
+      typeIcon.textContent = setlist.category === 'Misas'
+        ? 'church'
+        : isReligiousCategory(setlist.category)
+          ? 'spa'
+          : 'music_note';
       const name = document.createElement('strong');
       name.textContent = setlist.name;
+      nameRow.append(typeIcon, name);
       const summary = document.createElement('small');
       const songCount = Array.isArray(setlist.songIds) ? setlist.songIds.length : 0;
-      summary.textContent = `${songCount} ${state.category === 'Misas' ? 'cantos' : 'canciones'}`;
-      info.append(name, summary);
+      const setlistType = setlist.category === 'Misas'
+        ? 'Misa'
+        : isReligiousCategory(setlist.category)
+          ? 'Religioso general'
+          : 'Cancionero';
+      summary.textContent = `${songCount} ${setlist.category === 'Misas' ? 'cantos' : 'canciones'} · ${setlistType}`;
+      info.append(nameRow, summary);
 
       const icon = document.createElement('span');
       icon.className = 'material-symbols-outlined';
@@ -2048,6 +2184,62 @@
       suffix += 1;
     }
     return id;
+  }
+
+  function getNewSetlistDefaultName(category) {
+    if (category === 'Misas') return 'Misa nueva';
+    if (isReligiousCategory(category)) return 'Set normal nuevo';
+    return 'Set nuevo';
+  }
+
+  function openCreateSetlist(songId) {
+    const categorySelect = document.getElementById('new-setlist-category');
+    const categoryField = document.getElementById('new-setlist-category-field');
+    const targetScope = state.category === 'Eventos' ? 'secular' : 'religioso';
+    Array.from(categorySelect.options).forEach((option) => {
+      const allowed = option.dataset.scope === targetScope;
+      option.hidden = !allowed;
+      option.disabled = !allowed;
+    });
+    const category = state.category === 'Eventos'
+      ? 'Eventos'
+      : state.category === 'Misas'
+        ? 'Misas'
+        : RELIGIOUS_GENERAL_CATEGORY;
+    categorySelect.value = category;
+    categoryField.hidden = state.category === 'Eventos';
+    categorySelect.required = state.category !== 'Eventos';
+    document.getElementById('new-setlist-name').value = getNewSetlistDefaultName(category);
+    document.getElementById('modal-setlist-create').hidden = false;
+    document.getElementById('new-setlist-name').focus();
+    document.getElementById('new-setlist-name').select();
+    pendingSongForNewSetlistId = songId || null;
+  }
+
+  function createSetlist(category, name, songId) {
+    const setlist = {
+      id: createSetlistId(category),
+      name,
+      category,
+      songIds: [],
+      allowDuplicates: false
+    };
+    savedSetlists.push(setlist);
+    if (songId) {
+      const song = songs.find((candidate) => candidate.id === songId);
+      if (song) {
+        addSongToSetlist(song, setlist, true);
+        return;
+      }
+    }
+
+    state.category = category;
+    state.currentSetlistId = setlist.id;
+    state.setlistsByCategory[category] = [];
+    setActiveMobilePanel('setlist');
+    renderSetlist();
+    renderCatalog();
+    saveState();
   }
 
   function openSavedSetlist(setlist, focusName) {
@@ -2219,7 +2411,7 @@
       groupsContainer.appendChild(block);
     } else {
       document.getElementById('setlist-count').textContent = `${items.length} temas`;
-      document.getElementById('setlist-subtitle').textContent = 'Eventos · lista ordenada';
+      document.getElementById('setlist-subtitle').textContent = 'Cancionero · lista ordenada';
       const eventCategories = getEventCategories(items);
       entries.forEach((entry) => (
         groupsContainer.appendChild(createSetlistRow(entry.song, entry.entry, eventCategories, 'genre', entry.order))
@@ -2228,16 +2420,30 @@
   }
 
   function updateLobbyCounts() {
-    const misas = songs.filter((s) => s.category === 'Misas' && getSongScope(s) === 'religioso').length;
     const religioso = songs.filter((s) => getSongScope(s) === 'religioso').length;
     const eventos = songs.filter((s) => s.category === 'Eventos' && getSongScope(s) === 'secular').length;
 
-    const elMisas = document.getElementById('count-misas');
     const elReligioso = document.getElementById('count-religioso');
-    const elEventos = document.getElementById('count-eventos');
-    if (elMisas) elMisas.textContent = `${misas} cantos`;
+    const elEventos = document.getElementById('count-cancionero');
     if (elReligioso) elReligioso.textContent = `${religioso} temas`;
     if (elEventos) elEventos.textContent = `${eventos} temas`;
+  }
+
+  function syncReligiousCardVisibility() {
+    const religiousCard = document.querySelector('[data-open-category="Religioso"]');
+    const scenarioGrid = religiousCard && religiousCard.closest('.scenario-grid');
+    const toggleButton = document.getElementById('btn-toggle-religious-card');
+    const isVisible = state.showReligiousCard !== false;
+    if (!religiousCard || !scenarioGrid || !toggleButton) return;
+
+    religiousCard.hidden = !isVisible;
+    scenarioGrid.classList.toggle('is-religioso-hidden', !isVisible);
+    toggleButton.setAttribute('aria-pressed', String(!isVisible));
+    toggleButton.setAttribute(
+      'aria-label',
+      `${isVisible ? 'Ocultar' : 'Mostrar'} vista Religioso`
+    );
+    toggleButton.title = `${isVisible ? 'Ocultar' : 'Mostrar'} vista Religioso`;
   }
 
   function syncEditorScopeFields() {
@@ -2418,9 +2624,11 @@
     const scope = song ? getSongScope(song) : getCategoryScope(state.category);
     const category = song
       ? song.category
-      : ['Misas', RELIGIOUS_GENERAL_CATEGORY, 'Eventos'].includes(state.category)
-        ? state.category
-        : 'Misas';
+      : state.category === 'Eventos'
+        ? 'Eventos'
+        : state.category === 'Misas'
+          ? 'Misas'
+          : RELIGIOUS_GENERAL_CATEGORY;
     document.getElementById('new-destination-category').value = category;
     document.getElementById('new-repertoire-type').value = scope;
     syncEditorScopeFields();
@@ -2669,6 +2877,208 @@
     }
   }
 
+  function renderMetronomeUI(song) {
+    const config = getCurrentMetronomeConfig();
+    const toggleButton = document.getElementById('btn-metronome-toggle');
+    const settingsButton = document.getElementById('btn-metronome-settings');
+    const tempoLabel = document.getElementById('metronome-tempo-label');
+    const tempoValue = document.getElementById('metronome-tempo-value');
+    const meterSelect = document.getElementById('metronome-meter');
+    const soundCheckbox = document.getElementById('metronome-sound');
+    if (!toggleButton) return;
+
+    if (tempoLabel) tempoLabel.textContent = `${config.bpm} BPM`;
+    if (tempoValue) tempoValue.textContent = `${config.bpm} BPM`;
+    if (meterSelect) meterSelect.value = String(config.beatsPerBar);
+    if (soundCheckbox) soundCheckbox.checked = metronomeSettings.soundEnabled;
+
+    toggleButton.disabled = !song;
+    toggleButton.setAttribute('aria-pressed', String(isMetronomePlaying));
+    toggleButton.setAttribute(
+      'aria-label',
+      `${isMetronomePlaying ? 'Detener' : 'Iniciar'} metrónomo a ${config.bpm} BPM`
+    );
+    toggleButton.classList.toggle('is-playing', isMetronomePlaying);
+
+    if (settingsButton) settingsButton.disabled = !song;
+    if (!song) closeMetronomeSettings();
+  }
+
+  function closeMetronomeSettings() {
+    const panel = document.getElementById('metronome-settings');
+    const button = document.getElementById('btn-metronome-settings');
+    if (panel) panel.hidden = true;
+    if (button) button.setAttribute('aria-expanded', 'false');
+  }
+
+  function updateMetronomePulse(beatIndex, scheduledAt) {
+    const pulse = document.getElementById('metronome-pulse');
+    if (!pulse || !isMetronomePlaying) return;
+    const accent = beatIndex === 0;
+    if (metronomePulseResetTimerId !== null) {
+      window.clearTimeout(metronomePulseResetTimerId);
+      metronomePulseResetTimerId = null;
+    }
+    pulse.hidden = false;
+
+    if (typeof pulse.animate === 'function') {
+      const baseColor = getComputedStyle(pulse).backgroundColor;
+      const accentColor = getComputedStyle(document.documentElement)
+        .getPropertyValue('--ink-primary')
+        .trim();
+      const peakScale = accent ? 1.65 : 1.15;
+      const peakShadow = accent
+        ? '0 0 26px rgba(244, 241, 234, 0.95)'
+        : '0 0 16px rgba(229, 184, 105, 0.9)';
+      const animation = pulse.animate([
+        {
+          opacity: 0.4,
+          transform: 'translateY(-50%) scaleX(1)',
+          boxShadow: '0 0 0 rgba(0, 0, 0, 0)',
+          backgroundColor: baseColor
+        },
+        {
+          opacity: 1,
+          transform: `translateY(-50%) scaleX(${peakScale})`,
+          boxShadow: peakShadow,
+          backgroundColor: accent ? accentColor : baseColor,
+          offset: 0.2
+        },
+        {
+          opacity: 0.4,
+          transform: 'translateY(-50%) scaleX(1)',
+          boxShadow: '0 0 0 rgba(0, 0, 0, 0)',
+          backgroundColor: baseColor
+        }
+      ], {
+        duration: 160,
+        delay: Math.max(0, scheduledAt - performance.now()),
+        easing: 'ease-out'
+      });
+      metronomePulseAnimations.add(animation);
+      const removeAnimation = () => metronomePulseAnimations.delete(animation);
+      animation.addEventListener('finish', removeAnimation, { once: true });
+      animation.addEventListener('cancel', removeAnimation, { once: true });
+      return;
+    }
+
+    pulse.classList.toggle('is-accent', accent);
+    pulse.classList.remove('is-beat');
+    pulse.classList.add('is-beat');
+    metronomePulseResetTimerId = window.setTimeout(() => {
+      pulse.classList.remove('is-beat');
+      metronomePulseResetTimerId = null;
+    }, 150);
+  }
+
+  function playMetronomeClick(accent, scheduledTime) {
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    const oscillator = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const volume = accent ? 0.12 : 0.07;
+
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(accent ? 1320 : 880, scheduledTime);
+    gain.gain.setValueAtTime(0.0001, scheduledTime);
+    gain.gain.exponentialRampToValueAtTime(volume, scheduledTime + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.0001, scheduledTime + 0.055);
+    oscillator.connect(gain);
+    gain.connect(audioCtx.destination);
+    oscillator.addEventListener('ended', () => {
+      oscillator.disconnect();
+      gain.disconnect();
+      metronomeOscillators.delete(oscillator);
+    }, { once: true });
+    oscillator.start(scheduledTime);
+    oscillator.stop(scheduledTime + 0.06);
+    metronomeOscillators.add(oscillator);
+  }
+
+  function scheduleMetronomeBeats() {
+    if (!isMetronomePlaying) return;
+
+    const config = getCurrentMetronomeConfig();
+    const interval = 60000 / config.bpm;
+    let now = performance.now();
+    if (metronomeNextBeatAt < now - interval) {
+      metronomeNextBeatAt = now + interval;
+      metronomeBeatIndex = 0;
+    }
+
+    while (metronomeNextBeatAt <= now + 100) {
+      const scheduledAt = metronomeNextBeatAt;
+      const beatIndex = metronomeBeatIndex;
+      const accent = beatIndex === 0;
+      if (metronomeSettings.soundEnabled && audioCtx && audioCtx.state === 'running') {
+        const audioTime = audioCtx.currentTime + Math.max(0, (scheduledAt - now) / 1000);
+        playMetronomeClick(accent, audioTime);
+      }
+      updateMetronomePulse(beatIndex, scheduledAt);
+      metronomeNextBeatAt += interval;
+      metronomeBeatIndex = (metronomeBeatIndex + 1) % config.beatsPerBar;
+      now = performance.now();
+    }
+
+    metronomeTimerId = window.setTimeout(scheduleMetronomeBeats, 25);
+  }
+
+  async function prepareMetronomeAudio() {
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) {
+      throw new Error('Este navegador no admite la reproducción de audio.');
+    }
+    audioCtx = audioCtx || new AudioContextConstructor();
+    await audioCtx.resume();
+    if (audioCtx.state !== 'running') {
+      throw new Error('El navegador mantiene el audio suspendido.');
+    }
+  }
+
+  async function startMetronome() {
+    if (isMetronomePlaying || !state.currentSongId) return;
+    const songId = state.currentSongId;
+    if (metronomeSettings.soundEnabled) await prepareMetronomeAudio();
+    if (songId !== state.currentSongId || getActiveViewId() !== 'view-stage') return;
+    isMetronomePlaying = true;
+    metronomeBeatIndex = 0;
+    metronomeNextBeatAt = performance.now();
+    renderMetronomeUI(songs.find((song) => song.id === state.currentSongId) || null);
+    const status = document.getElementById('metronome-status');
+    if (status) status.textContent = 'Metrónomo activo.';
+    scheduleMetronomeBeats();
+  }
+
+  function stopMetronome(message) {
+    if (metronomeTimerId !== null) {
+      window.clearTimeout(metronomeTimerId);
+      metronomeTimerId = null;
+    }
+    isMetronomePlaying = false;
+    metronomeBeatIndex = 0;
+    metronomeNextBeatAt = 0;
+    if (metronomePulseResetTimerId !== null) {
+      window.clearTimeout(metronomePulseResetTimerId);
+      metronomePulseResetTimerId = null;
+    }
+    metronomePulseAnimations.forEach((animation) => animation.cancel());
+    metronomePulseAnimations.clear();
+    if (audioCtx && metronomeOscillators.size) {
+      const now = audioCtx.currentTime;
+      metronomeOscillators.forEach((oscillator) => oscillator.stop(now));
+      metronomeOscillators.clear();
+    }
+    const pulse = document.getElementById('metronome-pulse');
+    if (pulse) {
+      pulse.hidden = true;
+      pulse.classList.remove('is-beat', 'is-accent');
+    }
+    renderMetronomeUI(songs.find((song) => song.id === state.currentSongId) || null);
+    if (message) {
+      const status = document.getElementById('metronome-status');
+      if (status) status.textContent = message;
+    }
+  }
+
   function stepAutoScroll(timestamp) {
     if (!isScrolling) {
       lastFrameTime = null;
@@ -2901,6 +3311,7 @@
     tunerMidiHistory = [];
     tunerSmoothedMidi = null;
     tunerIsTuned = false;
+    tunerTunedAt = 0;
     tunerTuneInFrames = 0;
     tunerTuneOutFrames = 0;
     tunerNoSignalFrames = 0;
@@ -2941,17 +3352,20 @@
     const midiNote = Math.round(tunerSmoothedMidi);
     const cents = Math.round((tunerSmoothedMidi - midiNote) * 100);
     const absoluteCents = Math.abs(cents);
+    const now = performance.now();
     if (tunerIsTuned) {
-      tunerTuneOutFrames = absoluteCents > 10 ? tunerTuneOutFrames + 1 : 0;
-      if (tunerTuneOutFrames >= 3) {
+      tunerTuneOutFrames = absoluteCents > TUNER_TUNE_OUT_CENTS ? tunerTuneOutFrames + 1 : 0;
+      if (tunerTuneOutFrames >= 3 && now - tunerTunedAt >= TUNER_TUNE_HOLD_MS) {
         tunerIsTuned = false;
+        tunerTunedAt = 0;
         tunerTuneInFrames = 0;
         tunerTuneOutFrames = 0;
       }
     } else {
-      tunerTuneInFrames = absoluteCents <= 5 ? tunerTuneInFrames + 1 : 0;
+      tunerTuneInFrames = absoluteCents <= TUNER_TUNE_IN_CENTS ? tunerTuneInFrames + 1 : 0;
       if (tunerTuneInFrames >= 3) {
         tunerIsTuned = true;
+        tunerTunedAt = now;
         tunerTuneOutFrames = 0;
       }
     }
@@ -2962,7 +3376,7 @@
       ? 'Afinada'
       : `${Math.abs(cents)} cents ${cents > 0 ? 'alta' : 'baja'}`;
     const guidance = tunerIsTuned
-      ? '¡En tono! El verde se mantiene hasta salir de ±10 cents.'
+      ? '¡En tono! Verde por al menos 2 s; luego se apaga al salir de ±12 cents.'
       : absoluteCents <= 12
         ? 'Muy cerca; ajusta despacio.'
       : cents < 0
@@ -3387,6 +3801,12 @@
   }
 
   function bindEvents() {
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && isMetronomePlaying) {
+        stopMetronome('Metrónomo detenido al salir de la pantalla.');
+      }
+    });
+
     document.querySelectorAll('[data-go-view]').forEach((btn) => {
       btn.addEventListener('click', () => showView(btn.getAttribute('data-go-view')));
     });
@@ -3421,6 +3841,11 @@
     });
 
     document.getElementById('lobby-welcome').addEventListener('click', openWelcomeNameModal);
+    document.getElementById('btn-toggle-religious-card').addEventListener('click', () => {
+      state.showReligiousCard = state.showReligiousCard === false;
+      syncReligiousCardVisibility();
+      saveState();
+    });
     document.getElementById('welcome-name-form').addEventListener('submit', saveWelcomeName);
     document.getElementById('welcome-name-input').addEventListener('input', (event) => {
       event.target.setCustomValidity('');
@@ -3545,19 +3970,23 @@
     document.getElementById('btn-confirm-song-import').addEventListener('click', importSongBank);
 
     document.getElementById('btn-create-setlist').addEventListener('click', () => {
-      const defaultName = state.category === 'Misas' ? 'Misa nueva' : 'Set nuevo';
-      const name = prompt('Nombre del set list:', defaultName);
-      if (!name || !name.trim()) return;
+      openCreateSetlist();
+    });
 
-      const id = createSetlistId(state.category);
-      const setlist = { id, name: name.trim(), category: state.category, songIds: [], allowDuplicates: false };
-      savedSetlists.push(setlist);
-      state.currentSetlistId = id;
-      state.setlistsByCategory[state.category] = [];
-      setActiveMobilePanel('setlist');
-      renderSetlist();
-      renderCatalog();
-      saveState();
+    document.getElementById('new-setlist-category').addEventListener('change', (event) => {
+      document.getElementById('new-setlist-name').value =
+        getNewSetlistDefaultName(event.target.value);
+    });
+
+    document.getElementById('setlist-create-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const category = document.getElementById('new-setlist-category').value;
+      const name = document.getElementById('new-setlist-name').value.trim();
+      if (!name) return;
+      document.getElementById('modal-setlist-create').hidden = true;
+      const songId = pendingSongForNewSetlistId;
+      pendingSongForNewSetlistId = null;
+      createSetlist(category, name, songId);
     });
 
     document.getElementById('btn-save-setlist').addEventListener('click', () => {
@@ -3674,17 +4103,7 @@
       if (createSetWithSongBtn) {
         const song = songs.find((candidate) => candidate.id === createSetWithSongBtn.getAttribute('data-create-setlist-with-song'));
         if (!song) return;
-        const name = prompt('Nombre del nuevo set list:', state.category === 'Misas' ? 'Misa nueva' : 'Set nuevo');
-        if (!name || !name.trim()) return;
-        const setlist = {
-          id: `set-${state.category}-${Date.now()}`,
-          name: name.trim(),
-          category: state.category,
-          songIds: [],
-          allowDuplicates: false
-        };
-        savedSetlists.push(setlist);
-        addSongToSetlist(song, setlist, true);
+        openCreateSetlist(song.id);
         return;
       }
 
@@ -3811,6 +4230,93 @@
       state.lyricSize = Math.min(48, state.lyricSize + 2);
       renderStage();
       saveState();
+    });
+
+    const metronomeRoot = document.querySelector('.metronome-control');
+    const metronomeToggle = document.getElementById('btn-metronome-toggle');
+    const metronomeSettingsButton = document.getElementById('btn-metronome-settings');
+    const metronomeSettingsPanel = document.getElementById('metronome-settings');
+    const metronomeStatus = document.getElementById('metronome-status');
+    metronomeToggle.addEventListener('click', async () => {
+      if (isMetronomePlaying) {
+        stopMetronome('Metrónomo detenido.');
+        return;
+      }
+
+      metronomeToggle.disabled = true;
+      try {
+        await startMetronome();
+      } catch (error) {
+        metronomeStatus.textContent = `No se pudo iniciar el audio: ${error.message}`;
+      } finally {
+        renderMetronomeUI(songs.find((song) => song.id === state.currentSongId) || null);
+      }
+    });
+    metronomeSettingsButton.addEventListener('click', () => {
+      const isExpanded = metronomeSettingsButton.getAttribute('aria-expanded') === 'true';
+      metronomeSettingsButton.setAttribute('aria-expanded', String(!isExpanded));
+      metronomeSettingsPanel.hidden = isExpanded;
+    });
+    metronomeSettingsPanel.addEventListener('click', (event) => event.stopPropagation());
+    document.addEventListener('click', (event) => {
+      if (metronomeRoot && !metronomeRoot.contains(event.target)) closeMetronomeSettings();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') closeMetronomeSettings();
+    });
+
+    document.getElementById('btn-metronome-down').addEventListener('click', () => {
+      const config = getCurrentMetronomeConfig();
+      updateCurrentSongMetronomeConfig({ bpm: Math.max(METRONOME_MIN_BPM, config.bpm - 1) });
+    });
+    document.getElementById('btn-metronome-up').addEventListener('click', () => {
+      const config = getCurrentMetronomeConfig();
+      updateCurrentSongMetronomeConfig({ bpm: Math.min(METRONOME_MAX_BPM, config.bpm + 1) });
+    });
+    document.getElementById('btn-metronome-tap').addEventListener('click', () => {
+      const now = performance.now();
+      metronomeTapTimes = metronomeTapTimes.filter((time) => now - time <= 2000);
+      metronomeTapTimes.push(now);
+      if (metronomeTapTimes.length > 5) metronomeTapTimes.shift();
+      if (metronomeTapTimes.length < 2) {
+        metronomeStatus.textContent = 'Toca de nuevo al ritmo para calcular el tempo.';
+        return;
+      }
+      const intervals = metronomeTapTimes.slice(1).map((time, index) => time - metronomeTapTimes[index]);
+      const averageInterval = intervals.reduce((sum, interval) => sum + interval, 0) / intervals.length;
+      const bpm = Math.max(
+        METRONOME_MIN_BPM,
+        Math.min(METRONOME_MAX_BPM, Math.round(60000 / averageInterval))
+      );
+      updateCurrentSongMetronomeConfig({ bpm });
+      metronomeStatus.textContent = `Tempo ajustado a ${bpm} BPM.`;
+    });
+    document.getElementById('metronome-meter').addEventListener('change', (event) => {
+      updateCurrentSongMetronomeConfig({ beatsPerBar: Number(event.target.value) });
+    });
+    document.getElementById('metronome-sound').addEventListener('change', async (event) => {
+      const checkbox = event.currentTarget;
+      if (checkbox.checked) {
+        try {
+          await prepareMetronomeAudio();
+        } catch (error) {
+          checkbox.checked = false;
+          metronomeStatus.textContent = `No se pudo activar el clic: ${error.message}`;
+          return;
+        }
+      }
+      metronomeSettings.soundEnabled = checkbox.checked;
+      saveMetronomeSettings();
+      metronomeStatus.textContent = checkbox.checked
+        ? 'Clic de audio activado.'
+        : 'Clic de audio desactivado.';
+    });
+    document.getElementById('btn-metronome-save-default').addEventListener('click', () => {
+      const config = getCurrentMetronomeConfig();
+      metronomeSettings.defaultBpm = config.bpm;
+      metronomeSettings.defaultBeatsPerBar = config.beatsPerBar;
+      saveMetronomeSettings();
+      metronomeStatus.textContent = `Tempo predeterminado guardado: ${config.bpm} BPM.`;
     });
 
     document.getElementById('toggle-scroll').addEventListener('click', () => {
@@ -4107,7 +4613,10 @@
 
   function syncTabs() {
     document.querySelectorAll('.cat-tab').forEach((tab) => {
-      const active = tab.getAttribute('data-category') === state.category;
+      const tabCategory = tab.getAttribute('data-category');
+      const active = tabCategory === 'Religioso'
+        ? isReligiousCategory(state.category)
+        : tabCategory === state.category;
       tab.classList.toggle('is-active', active);
       tab.setAttribute('aria-selected', String(active));
     });
@@ -4152,14 +4661,16 @@
   }
 
   loadState();
+  loadMetronomeSettings();
   if (!Number.isInteger(state.scrollStepIndex)
     || state.scrollStepIndex < 0
     || state.scrollStepIndex >= SCROLL_STEPS.length) {
     state.scrollStepIndex = 2;
   }
-  if (state.category !== 'Misas' && state.category !== RELIGIOUS_GENERAL_CATEGORY && state.category !== 'Eventos') {
-    state.category = 'Misas';
+  if (!isReligiousCategory(state.category) && state.category !== 'Eventos') {
+    state.category = 'Religioso';
   }
+  syncReligiousCardVisibility();
   setActiveMobilePanel(activeMobilePanel);
   syncTabs();
   applyModeUI();
