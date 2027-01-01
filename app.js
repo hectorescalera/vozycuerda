@@ -6,6 +6,8 @@
   const METRONOME_STORAGE_KEY = STORAGE_KEY + '_metronome';
   const METRONOME_MIN_BPM = 40;
   const METRONOME_MAX_BPM = 240;
+  const METRONOME_METERS = new Set([2, 3, 4, 6, 9, 12]);
+  const COMPOUND_METRONOME_METERS = new Set([6, 9, 12]);
   const EDITOR_DRAFT_KEY = STORAGE_KEY + '_editor_drafts';
   const VISITOR_NAME_KEY = 'trio_legarbo_visitor_name_v1';
   const VISITOR_NAME_PROMPTED_KEY = VISITOR_NAME_KEY + '_prompted';
@@ -407,13 +409,17 @@
     return Number.isInteger(value) && value >= METRONOME_MIN_BPM && value <= METRONOME_MAX_BPM;
   }
 
+  function getMetronomeSubdivision(beatsPerBar) {
+    return COMPOUND_METRONOME_METERS.has(beatsPerBar) ? 3 : 1;
+  }
+
   function loadMetronomeSettings() {
     try {
       const saved = JSON.parse(localStorage.getItem(METRONOME_STORAGE_KEY));
       if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return;
 
       if (isValidMetronomeBpm(saved.defaultBpm)) metronomeSettings.defaultBpm = saved.defaultBpm;
-      if ([2, 3, 4].includes(saved.defaultBeatsPerBar)) {
+      if (METRONOME_METERS.has(saved.defaultBeatsPerBar)) {
         metronomeSettings.defaultBeatsPerBar = saved.defaultBeatsPerBar;
       }
       if (typeof saved.soundEnabled === 'boolean') metronomeSettings.soundEnabled = saved.soundEnabled;
@@ -424,7 +430,7 @@
             config &&
             typeof config === 'object' &&
             isValidMetronomeBpm(config.bpm) &&
-            [2, 3, 4].includes(config.beatsPerBar)
+            METRONOME_METERS.has(config.beatsPerBar)
           )).map(([songId, config]) => [songId, {
             bpm: config.bpm,
             beatsPerBar: config.beatsPerBar
@@ -465,7 +471,9 @@
     renderMetronomeUI(songs.find((song) => song.id === state.currentSongId) || null);
     if (isMetronomePlaying) {
       metronomeBeatIndex = 0;
-      metronomeNextBeatAt = performance.now() + 60000 / getCurrentMetronomeConfig().bpm;
+      const config = getCurrentMetronomeConfig();
+      metronomeNextBeatAt = performance.now() +
+        60000 / config.bpm / getMetronomeSubdivision(config.beatsPerBar);
     }
   }
 
@@ -2884,12 +2892,24 @@
     const tempoLabel = document.getElementById('metronome-tempo-label');
     const tempoValue = document.getElementById('metronome-tempo-value');
     const meterSelect = document.getElementById('metronome-meter');
+    const meterNote = document.getElementById('metronome-meter-note');
     const soundCheckbox = document.getElementById('metronome-sound');
     if (!toggleButton) return;
 
     if (tempoLabel) tempoLabel.textContent = `${config.bpm} BPM`;
     if (tempoValue) tempoValue.textContent = `${config.bpm} BPM`;
     if (meterSelect) meterSelect.value = String(config.beatsPerBar);
+    if (meterNote) {
+      const isCompound = COMPOUND_METRONOME_METERS.has(config.beatsPerBar);
+      meterNote.hidden = !isCompound;
+      if (isCompound) {
+        const countGroups = Array.from({ length: config.beatsPerBar / 3 }, (_, groupIndex) => {
+          const firstCount = groupIndex * 3 + 1;
+          return `${firstCount}-${firstCount + 1}-${firstCount + 2}`;
+        }).join(', ');
+        meterNote.textContent = `Se cuenta: ${countGroups}. El tempo marca el inicio de cada grupo de tres.`;
+      }
+    }
     if (soundCheckbox) soundCheckbox.checked = metronomeSettings.soundEnabled;
 
     toggleButton.disabled = !song;
@@ -2911,10 +2931,34 @@
     if (button) button.setAttribute('aria-expanded', 'false');
   }
 
-  function updateMetronomePulse(beatIndex, scheduledAt) {
+  function updateMetronomePulse(beatIndex, scheduledAt, subdivisionCount) {
     const pulse = document.getElementById('metronome-pulse');
     if (!pulse || !isMetronomePlaying) return;
     const accent = beatIndex === 0;
+    const isCompound = subdivisionCount === 3;
+    const isSecondaryMainBeat = isCompound && beatIndex > 0 && beatIndex % subdivisionCount === 0;
+    pulse.classList.remove(
+      'is-right',
+      'is-beat-2',
+      'is-beat-3',
+      'is-beat-4',
+      'is-compound-main',
+      'is-subdivision-1',
+      'is-subdivision-2',
+      'is-subdivision-3'
+    );
+    pulse.classList.toggle('is-accent', accent);
+    pulse.classList.toggle('is-compound', isCompound);
+    pulse.classList.toggle('is-compound-main', isSecondaryMainBeat);
+    if (!accent) {
+      pulse.classList.add('is-right');
+      if (isCompound) {
+        const subdivisionPosition = beatIndex % subdivisionCount || subdivisionCount;
+        pulse.classList.add(`is-subdivision-${subdivisionPosition}`);
+      } else {
+        pulse.classList.add(`is-beat-${beatIndex + 1}`);
+      }
+    }
     if (metronomePulseResetTimerId !== null) {
       window.clearTimeout(metronomePulseResetTimerId);
       metronomePulseResetTimerId = null;
@@ -2926,10 +2970,12 @@
       const accentColor = getComputedStyle(document.documentElement)
         .getPropertyValue('--ink-primary')
         .trim();
-      const peakScale = accent ? 1.65 : 1.15;
+      const peakScale = accent ? 1.65 : isSecondaryMainBeat ? 1.35 : isCompound ? 1.1 : 1.15;
       const peakShadow = accent
         ? '0 0 26px rgba(244, 241, 234, 0.95)'
-        : '0 0 16px rgba(229, 184, 105, 0.9)';
+        : isSecondaryMainBeat
+          ? '0 0 20px rgba(229, 184, 105, 0.9)'
+          : '0 0 16px rgba(229, 184, 105, 0.9)';
       const animation = pulse.animate([
         {
           opacity: 0.4,
@@ -2962,7 +3008,6 @@
       return;
     }
 
-    pulse.classList.toggle('is-accent', accent);
     pulse.classList.remove('is-beat');
     pulse.classList.add('is-beat');
     metronomePulseResetTimerId = window.setTimeout(() => {
@@ -2971,11 +3016,11 @@
     }, 150);
   }
 
-  function playMetronomeClick(accent, scheduledTime) {
+  function playMetronomeClick(accent, scheduledTime, isSubdivision) {
     if (!audioCtx || audioCtx.state !== 'running') return;
     const oscillator = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
-    const volume = accent ? 0.12 : 0.07;
+    const volume = accent ? 0.12 : isSubdivision ? 0.045 : 0.07;
 
     oscillator.type = 'sine';
     oscillator.frequency.setValueAtTime(accent ? 1320 : 880, scheduledTime);
@@ -2998,7 +3043,8 @@
     if (!isMetronomePlaying) return;
 
     const config = getCurrentMetronomeConfig();
-    const interval = 60000 / config.bpm;
+    const subdivisionCount = getMetronomeSubdivision(config.beatsPerBar);
+    const interval = 60000 / config.bpm / subdivisionCount;
     let now = performance.now();
     if (metronomeNextBeatAt < now - interval) {
       metronomeNextBeatAt = now + interval;
@@ -3009,11 +3055,12 @@
       const scheduledAt = metronomeNextBeatAt;
       const beatIndex = metronomeBeatIndex;
       const accent = beatIndex === 0;
+      const isSubdivision = subdivisionCount === 3 && beatIndex % subdivisionCount !== 0;
       if (metronomeSettings.soundEnabled && audioCtx && audioCtx.state === 'running') {
         const audioTime = audioCtx.currentTime + Math.max(0, (scheduledAt - now) / 1000);
-        playMetronomeClick(accent, audioTime);
+        playMetronomeClick(accent, audioTime, isSubdivision);
       }
-      updateMetronomePulse(beatIndex, scheduledAt);
+      updateMetronomePulse(beatIndex, scheduledAt, subdivisionCount);
       metronomeNextBeatAt += interval;
       metronomeBeatIndex = (metronomeBeatIndex + 1) % config.beatsPerBar;
       now = performance.now();
@@ -3070,7 +3117,19 @@
     const pulse = document.getElementById('metronome-pulse');
     if (pulse) {
       pulse.hidden = true;
-      pulse.classList.remove('is-beat', 'is-accent');
+      pulse.classList.remove(
+        'is-beat',
+        'is-accent',
+        'is-right',
+        'is-beat-2',
+        'is-beat-3',
+        'is-beat-4',
+        'is-compound',
+        'is-compound-main',
+        'is-subdivision-1',
+        'is-subdivision-2',
+        'is-subdivision-3'
+      );
     }
     renderMetronomeUI(songs.find((song) => song.id === state.currentSongId) || null);
     if (message) {
